@@ -4874,6 +4874,56 @@ def compute_institutional_quant_models(
 
     top_dd_row = max(strike_matrix, key=lambda r: abs(float(r["dollar_delta_m"]))) if strike_matrix else {"strike": int(round(pw_fut)), "dollar_delta_m": 0.0, "role_tag": "PUT WALL"}
 
+    # --- J) 5 Quant Meta-Filters & Independent 4-Strategy Breakdown (S1-S4) ---
+    anchor_25 = int(round(fut_px / 25.0) * 25)
+    f1_iv_hv = (
+        f"🔴 IV<HV ({vrp:+.1f}% Clustering Risk)"
+        if vrp < -1.0
+        else (f"🟢 IV>HV ({vrp:+.1f}% +VRP)" if vrp >= 1.5 else f"🟡 Balanced ({vrp:+.1f}%)")
+    )
+    f2_dte_gam = "🟡 DTE<=1D (Gamma High)" if snap.dte <= 1.0 else f"🟢 Normal (DTE {snap.dte:.2f})"
+    f3_vol_exh = (
+        f"🔴 RISING ({snap.vol_chg:+.2f}% ห้ามรีบสวน S1!)"
+        if snap.vol_chg >= 1.0
+        else (f"🟢 CRUSHING ({snap.vol_chg:+.2f}% หนุน Vanna/S1)" if snap.vol_chg <= -0.8 else f"⚪ Stable ({snap.vol_chg:+.2f}%)")
+    )
+    f4_tail = (
+        f"🔴 TAIL RISK (25D RR {rr_25d:+.1f}%)"
+        if (abs(rr_25d) >= 5.0 or bf_25d >= 3.5)
+        else f"🟢 Normal Skew ({rr_25d:+.1f}%)"
+    )
+    f5_grid = f"÷25 ({anchor_25 - 25}/{anchor_25}/{anchor_25 + 25})"
+
+    # 4 Independent Strategies (S1-S4)
+    if snap.vol_chg >= 1.0:
+        s1_state = "🟡 WAIT (Vol Rising)"
+    elif vrp >= 1.5 and snap.vol_chg <= 0.2 and abs(z_move) >= 0.8:
+        s1_state = "🟢 ACTIVE (+VRP)"
+    else:
+        s1_state = "⚪ NEUTRAL"
+
+    if vrp < -1.0 or snap.vol_chg >= 1.0 or gex_regime == "NEGATIVE_GEX":
+        s2_state = "🔴 WEAK PIN"
+    elif gex_regime == "POSITIVE_GEX" and vrp >= 1.0 and abs(snap.vol_chg) < 1.0:
+        s2_state = "🟢 STRONG PIN"
+    else:
+        s2_state = "⚪ NEUTRAL"
+
+    if (spot < pw or spot > cw) and (snap.vol_chg >= 0.8 or gex_regime == "NEGATIVE_GEX"):
+        s3_state = "🔴 ACTIVE SQUEEZE"
+    elif snap.dte <= 1.0 and vrp < 0.0:
+        s3_state = "🟡 WATCH (Low-DTE)"
+    else:
+        s3_state = "⚪ NEUTRAL"
+
+    if abs(parallel_repricing) >= 1.5 and abs(z_move) >= 1.0:
+        s4_state = "🟡 ACTIVE UNWIND"
+    else:
+        s4_state = "⚪ NEUTRAL"
+
+    s1_s4_summary = f"S1 MeanRev `{s1_state}` | S2 Pinning `{s2_state}` | S3 Squeeze `{s3_state}` | S4 Unwind `{s4_state}`"
+    meta_filters_summary = f"IV-HV `{f1_iv_hv}` | Gamma `{f2_dte_gam}` | VolExh `{f3_vol_exh}` | Skew `{f4_tail}` | Grid `{f5_grid}`"
+
     return {
         "rv_12h": rv_12h,
         "garch_vol": garch_vol,
@@ -4913,6 +4963,9 @@ def compute_institutional_quant_models(
         "stress_matrix_2d": stress_matrix_2d,
         "strike_matrix": strike_matrix,
         "top_dd_row": top_dd_row,
+        "anchor_25": anchor_25,
+        "s1_s4_summary": s1_s4_summary,
+        "meta_filters_summary": meta_filters_summary,
     }
 
 
@@ -5283,6 +5336,8 @@ def build_clean_section_messages(
         f"   • *Term Structure*: {iq['term_state']} | *2D Stress (+1h)*: ลง `-50` เจ้ามือ `{iq['stress_down50_gc']:+d} GC` / ขึ้น `+50` เจ้ามือ `{iq['stress_up50_gc']:+d} GC`\n"
         f"   • *3 โหมดเจ้ามือ*: Std(`+C/-P`) `{iq['dealer_models']['standard']['net_gex_m']:+.1f}$M` | ShortWings(`-C/-P`) `{iq['dealer_models']['short_wings']['net_gex_m']:+.1f}$M` | GoldRally(`-C/+P`) `{iq['dealer_models']['gold_rally']['net_gex_m']:+.1f}$M`\n"
         f"   • *Dollar Delta สูงสุด*: Strike `{iq['top_dd_row']['strike']}` (`{iq['top_dd_row']['role_tag']}`) = `{iq['top_dd_row']['dollar_delta_m']:+.2f}$M`\n"
+        f"   • *แยก 4 กลยุทธ์ (S1–S4)*: {iq.get('s1_s4_summary', '-')}\n"
+        f"   • *5 Quant Meta-Filters*: {iq.get('meta_filters_summary', '-')}\n"
         f"   • *Verified Win Rate*: {led['summary_str']}\n\n"
         f"5️⃣ *ภาพใหญ่ Macro COT & OI ทุกสัญญา*:\n"
         f"   • {mco['summary_cot_line']}\n"
@@ -5426,6 +5481,8 @@ def synthesize_full_report_messages(
         f"Macro COT: {mco['summary_cot_line']}\n"
         f"Multi-Expiry OI: {mco['summary_oi_line']}\n"
         f"US Macro News Guard: {ng.get('ai_note', 'None')}\n"
+        f"S1-S4 Breakdown: {iq.get('s1_s4_summary', '-')}\n"
+        f"5 Quant Meta-Filters: {iq.get('meta_filters_summary', '-')}\n"
         f"Walls: PutWall {ws['put_wall_spot']:.2f} | MaxPain {ws['max_pain_spot']:.2f} | CallWall {ws['call_wall_spot']:.2f}\n"
         f"1SD: {tb['buy_1sd']:.2f}/{tb['sell_1sd']:.2f} | 2SD: {tb['buy_2sd']:.2f}/{tb['sell_2sd']:.2f}"
     )
