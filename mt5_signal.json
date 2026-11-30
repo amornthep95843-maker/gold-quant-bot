@@ -1,25 +1,15 @@
 {
   "trading_day": "2026-11-30",
-<<<<<<< Updated upstream
-  "updated_th": "2026-11-30 19:20",
+  "updated_th": "2026-11-30 19:51",
   "contract": "G5MX6",
-  "round_str": "รอบ 199/199 เวลา 19:15 (เข้า 19:16)",
-  "dte": 0.26,
+  "round_str": "รอบ 205/205 เวลา 19:45 (เข้า 19:48)",
+  "dte": 0.24,
   "dte_lock": false,
   "open_spot": 3656.6,
-  "spot_now": 3642.82,
-=======
-  "updated_th": "2026-11-30 19:37",
-  "contract": "G5MX6",
-  "round_str": "รอบ 202/202 เวลา 19:30 (เข้า 19:33)",
-  "dte": 0.25,
-  "dte_lock": false,
-  "open_spot": 3656.6,
-  "spot_now": 3651.84,
->>>>>>> Stashed changes
+  "spot_now": 3651.99,
   "put_wall": 3597.5,
   "call_wall": 3697.5,
-  "max_pain": 3617.5,
+  "max_pain": 3622.5,
   "zones": [
     {
       "id": "BUY_1SD",
