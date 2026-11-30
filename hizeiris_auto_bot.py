@@ -4126,34 +4126,45 @@ def _evaluate_first_touch_status(
 
     for zkey, zlabel, zpx, zside in zones_def:
         if zside == "BUY":
-            passed_now = (eff_low <= zpx - 6.0)
+            # ใช้ระยะ 8.0 จุดให้ตรงกับ SL ปกติจริง (เดิม 6.0 ทำให้ด่านที่ไม่ชน SL 8 จุดถูกตีเป็นทะลุผิดพลาด!)
+            passed_now = (eff_low <= zpx - 8.0)
             touched_now = (eff_low <= zpx + 2.5)
+            live_passed = (spot <= zpx - 8.0)
+            live_touched = (spot <= zpx + 2.5)
             extreme_px = eff_low
         else:
-            passed_now = (eff_high >= zpx + 6.0)
+            passed_now = (eff_high >= zpx + 8.0)
             touched_now = (eff_high >= zpx - 2.5)
+            live_passed = (spot >= zpx + 8.0)
+            live_touched = (spot >= zpx - 2.5)
             extreme_px = eff_high
 
         existing = touched_map.get(zkey)
-        # ตรวจยืนยันด้วย eff_low / eff_high จริงเสมอ! ถ้ายังไม่เคยแตะจริง (เช่น 3,454.20 > 3,436.44) ห้ามล็อก PASSED ปลอมเด็ดขาด!
+        # บันทึกเวลาจริงเฉพาะตอนราคา Spot สดกำลังแตะ/ทะลุอยู่จริงเท่านั้น (ถ้าตรวจย้อนหลังจาก High/Low ของวัน ให้ระบุว่า 'ก่อนหน้านี้ในวัน' เพื่อไม่ให้ประทับเวลาหลอก!)
         if passed_now:
             cur_status = "PASSED"
-            t_time = existing.get("time", now_hm) if (isinstance(existing, dict) and existing.get("status") == "PASSED") else now_hm
+            if isinstance(existing, dict) and existing.get("status") == "PASSED" and existing.get("time"):
+                t_time = existing["time"]
+            else:
+                t_time = f"{now_hm} น." if live_passed else "ช่วงก่อนหน้าของวัน"
             clean_touched_map[zkey] = {"status": "PASSED", "time": t_time, "price": f"{extreme_px:,.2f}", "zone_px": f"{zpx:,.2f}"}
         elif touched_now:
             cur_status = "TOUCHED"
-            t_time = existing.get("time", now_hm) if isinstance(existing, dict) else now_hm
+            if isinstance(existing, dict) and existing.get("time"):
+                t_time = existing["time"]
+            else:
+                t_time = f"{now_hm} น." if live_touched else "ช่วงก่อนหน้าของวัน"
             clean_touched_map[zkey] = {"status": "TOUCHED", "time": t_time, "price": f"{extreme_px:,.2f}", "zone_px": f"{zpx:,.2f}"}
         else:
             cur_status = "FRESH"
 
         touch_info = clean_touched_map.get(zkey)
         if cur_status == "PASSED":
-            badge = f"🔴 วิ่งทะลุผ่านไปแล้ว ({touch_info['time']} น., ลึกสุด {touch_info['price']}) — ปิดโซนถาวร ข้ามไปด่านถัดไป!"
+            badge = f"🔴 วิ่งทะลุผ่านไปแล้ว ({touch_info['time']}, ลึกสุด {touch_info['price']}) — ปิดโซนถาวร ข้ามไปด่านถัดไป!"
             short_badge = "ทะลุแล้ว (ข้ามด่าน)"
             ruler_tag = "(ทะลุ)"
         elif cur_status == "TOUCHED":
-            badge = f"🟡 แตะไปแล้ว ({touch_info['time']} น.) — ใช้สิทธิ์ First Touch แล้ว งดเข้าซ้ำ!"
+            badge = f"🟡 แตะไปแล้ว ({touch_info['time']}) — ใช้สิทธิ์ First Touch แล้ว งดเข้าซ้ำ!"
             short_badge = "แตะแล้ว (งดซ้ำ)"
             ruler_tag = "(แตะ)"
         else:
@@ -5145,7 +5156,8 @@ def _build_eod_quant_scorecard(
     first_touch_map: Dict[str, Dict[str, object]],
 ) -> str:
     """
-    สรุปสถิติปิดวัน (End-of-Day Quant Scorecard) ส่งอัตโนมัติ 1 ครั้งช่วง 01:00–01:29 น. ก่อนสัญญาหมดอายุ 01:30 น.
+    สรุปสถิติปิดวัน (End-of-Day Quant Scorecard — ตรวจเทียบครบทั้ง 3 กรอบวิจัย: 8/8 | 12.5/12.5 | 25/25)
+    ส่งอัตโนมัติ 1 ครั้งช่วง 01:00–01:29 น. ก่อนสัญญาหมดอายุ 01:30 น.
     """
     spot = exact_calc["spot"]
     open_spot = exact_calc["open_spot"]
@@ -5156,7 +5168,9 @@ def _build_eod_quant_scorecard(
     z_net = round(net_move / max(tb["range_1sd"], 1.0), 2)
 
     hit_lines = []
-    win_est = 0
+    w8 = 0
+    w125 = 0
+    w25 = 0
     total_hits = 0
     for zkey in ["BUY_1SD", "BUY_2SD", "BUY_3SD", "PUT_WALL", "SELL_1SD", "SELL_2SD", "SELL_3SD", "CALL_WALL"]:
         info = first_touch_map.get(zkey)
@@ -5165,30 +5179,40 @@ def _build_eod_quant_scorecard(
         total_hits += 1
         zpx = float(info["price"])
         side = str(info["side"])
-        st = str(info["status"])
         t_hm = info["touch_info"]["time"] if isinstance(info.get("touch_info"), dict) else ""
-        # ประเมินคร่าวๆ ว่าหลังชนแล้วราคาดีดกลับมาเกิน TP1 (+8 จุด) หรือไม่
-        bounced = (spot >= zpx + 8.0 or sess_hi >= zpx + 8.0) if side == "BUY" else (spot <= zpx - 8.0 or sess_lo <= zpx - 8.0)
-        if st == "TOUCHED" and bounced:
-            win_est += 1
-            res_tag = "✅ เด้งถึงเป้า TP"
-        elif st == "PASSED":
-            res_tag = "🔴 ทะลุโซน (ต้องใช้ SL/แก้พอร์ต 2x)"
-        else:
-            res_tag = "🟡 แตะแล้วกำลังแกว่ง"
-        hit_lines.append(f"   • {info['label']} (`{zpx:,.2f}`, เวลา {t_hm} น.) -> {res_tag}")
+        t_disp = t_hm if ("น." in t_hm or "ก่อนหน้า" in t_hm) else (f"เวลา {t_hm} น." if t_hm else "ระหว่างวัน")
+
+        dd_pts = round(max(zpx - sess_lo, 0.0), 2) if side == "BUY" else round(max(sess_hi - zpx, 0.0), 2)
+        fav_pts = round(max(sess_hi - zpx, spot - zpx, 0.0), 2) if side == "BUY" else round(max(zpx - sess_lo, zpx - spot, 0.0), 2)
+
+        ok8 = (dd_pts <= 8.0 and fav_pts >= 8.0)
+        ok125 = (dd_pts <= 12.5 and fav_pts >= 12.5)
+        ok25 = (dd_pts <= 25.0 and fav_pts >= 25.0)
+        if ok8:
+            w8 += 1
+        if ok125:
+            w125 += 1
+        if ok25:
+            w25 += 1
+
+        b_str = f"8/8:{'✅' if ok8 else '❌'} | 12.5:{'✅' if ok125 else '❌'} | 25:{'✅' if ok25 else '❌'}"
+        hit_lines.append(f"   • {info['label']} (`{zpx:,.2f}`, {t_disp}) [ลาก `{dd_pts:.1f}` / เด้ง `{fav_pts:.1f}`] -> {b_str}")
 
     hits_block = "\n".join(hit_lines) if hit_lines else "   • วันนี้ราคาแกว่งอยู่ในกรอบ `< ±1SD` ไม่แตะด่านใดเลย (ตรงกับสถิติ 500 วัน = 30% ของวัน)"
-    rate_str = f"`{win_est}/{total_hits}` ด่าน" if total_hits > 0 else "ไม่มีด่านถูกทดสอบ"
+    stat_hdr = (
+        f"8/8: `{w8}/{total_hits}` | 12.5/12.5: `{w125}/{total_hits}` | 25/25: `{w25}/{total_hits}`"
+        if total_hits > 0
+        else "ไม่มีด่านถูกทดสอบ"
+    )
 
     return (
         f"📋 *สรุปสถิติปิดวัน (End-of-Day Quant Scorecard — ก่อนปิดสัญญา {snap.contract_name} 01:30 น.)*\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"• *ราคาเปิดเช้า -> ปิดรอบ*: `{open_spot:,.2f}` -> `{spot:,.2f}` (สุทธิ `{net_move:+.2f}` จุด = `{z_net:+.2f}SD`)\n"
-        f"• *กรอบวิ่งจริงวันนี้ (High / Low)*: `{sess_hi:,.2f}` / `{sess_lo:,.2f}` (กว้าง `{sess_hi - sess_lo:.2f}` จุด)\n"
-        f"• *ด่านที่ถูกทดสอบวันนี้ ({rate_str})*:\n"
+        f"• *กรอบวิ่งจริงวันนี้ (High / Low)*: `{sess_hi:,.2f} / {sess_lo:,.2f}` (กว้าง `{sess_hi - sess_lo:.2f}` จุด)\n"
+        f"• *ผลทดสอบ 3 กรอบวิจัย* ({stat_hdr}):\n"
         f"{hits_block}\n"
-        f"• _เตรียมรีเซ็ตสถานะ First Touch 100% สำหรับซีรีส์วันถัดไปหลัง 01:30 น._"
+        f"• เตรียมรีเซ็ตสถานะ _First Touch 100%_ สำหรับซีรีส์วันถัดไปหลัง 01:30 น."
     )
 
 
@@ -5308,7 +5332,9 @@ def build_clean_section_messages(
         info = ft.get(zkey)
         if isinstance(info, dict) and info.get("is_touched"):
             st_lbl = "🔴ทะลุแล้ว" if info.get("is_passed") else "🟡แตะแล้ว"
-            touched_summary_list.append(f"{st_lbl} {info['label']} ({info['touch_info']['time']} น.)")
+            t_lbl_s = str(info["touch_info"]["time"])
+            t_lbl_s = t_lbl_s if ("น." in t_lbl_s or "ก่อนหน้า" in t_lbl_s) else f"{t_lbl_s} น."
+            touched_summary_list.append(f"{st_lbl} {info['label']} ({t_lbl_s})")
     touched_str = ", ".join(touched_summary_list) if touched_summary_list else "ยังไม่มีโซนใดถูกแตะ (ทุกด่านสดใหม่ First Touch 100%)"
 
     vol_exp_m2_line = f"   • {r_sig['gamma_phase']}\n\n" if r_sig['gamma_phase'] else "\n"
