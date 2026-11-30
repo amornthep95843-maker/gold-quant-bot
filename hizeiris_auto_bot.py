@@ -2372,15 +2372,33 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
         print(f"✅ แคปภาพที่ 2 (แท็บ CME · Vol รอบปัจจุบัน, ดึงหัวเสา SVG จริง {len(svg_metrics.get('pillars', []))} เสา) สำเร็จ!")
 
         if _click_tab_button_in_frames(page, ["OI", "ทุกสัญญา"]):
-            page.wait_for_timeout(2000)
+            page.wait_for_timeout(2200)
             _expand_iframes_for_full_charts(page)
             page.screenshot(path=shot_oi_all, full_page=False, timeout=15000)
             screenshots.append(shot_oi_all)
             photo_captions.append((shot_oi_all, "🧱 [ภาพที่ 3] กราฟ Open Interest รวม (OI ทุกสัญญา)"))
             text_oi_all = _extract_frame_texts_and_inputs(page)
-            print("✅ แคปภาพที่ 3 (OI ทุกสัญญา) สำเร็จ!")
+            print("✅ แคปภาพที่ 3 (OI ทุกสัญญา + ประวัติ OI + ภาพเดือน) สำเร็จ!")
         else:
             text_oi_all = ""
+
+        # ดึงข้อมูลแท็บใหม่ COT (CFTC Commitments of Traders) เพื่อส่งให้ AI วิเคราะห์ภาพใหญ่ร่วมกับ 0DTE
+        text_cot = ""
+        shot_cot = ""
+        try:
+            if _click_tab_button_in_frames(page, ["COT"]):
+                page.wait_for_timeout(2200)
+                _ensure_gc_gold_selected(page)
+                page.wait_for_timeout(1200)
+                _expand_iframes_for_full_charts(page)
+                _tmp_cot_path = f"/tmp/hizeiris_7_cot_weekly_{now_th().strftime('%H%M%S')}.png"
+                page.screenshot(path=_tmp_cot_path, full_page=False, timeout=15000)
+                if os.path.exists(_tmp_cot_path):
+                    shot_cot = _tmp_cot_path
+                text_cot = _extract_frame_texts_and_inputs(page)
+                print(f"✅ ดึงข้อมูลแท็บ COT (CFTC รายสัปดาห์, {len(text_cot)} ตัวอักษร) สำเร็จ!")
+        except Exception as e_cot:
+            print(f"⚠️ ข้ามแท็บ COT ชั่วคราว: {e_cot}")
 
         context.close()
         browser.close()
@@ -2391,12 +2409,16 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
         "text_diff_tab": text_diff_tab,
         "text_live_round_sd": text_live_round_sd,
         "text_main": text_main,
+        "text_oi_all": text_oi_all,
+        "text_cot": text_cot,
+        "shot_cot": shot_cot,
         "svg_metrics": svg_metrics,
         "raw_text": (
             f"[VIEW 1: SD · diff (Fixed DTE {fixed_dte})]\n{text_diff_tab}\n\n"
             f"[VIEW 2: CME · Vol (Current Round)]\n{text_main}\n\n"
             f"[VIEW 0: แผนเทรด]\n{text_plan_tab}\n\n"
-            f"[VIEW 3: OI ทุกสัญญา]\n{text_oi_all}"
+            f"[VIEW 3: OI ทุกสัญญา]\n{text_oi_all}\n\n"
+            f"[VIEW 4: COT]\n{text_cot}"
         ),
     }
 
@@ -4169,6 +4191,260 @@ def _bs_norm_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
 
+def parse_macro_oi_and_cot(
+    text_oi_all: str,
+    text_cot: str,
+    prev_state: Optional[Dict] = None,
+) -> Dict[str, object]:
+    """
+    ดึงข้อมูลเชิงปริมาณภาพใหญ่จาก 2 แท็บใหม่บนเว็บ Hizeiris:
+    1) แท็บ OI ทุกสัญญา: Call/Put OI Change วันนี้, โซนแกว่ง, Max Pain สัญญาถัดไป, Max Pain & กำแพงสัญญาเดือนใหญ่ (เช่น OGF7)
+    2) แท็บ COT (CFTC): วันที่รายงาน, กองทุน (Managed Money Net/Chg/Index), ผู้ผลิต/ผู้ค้า (Commercial Index/Chg), สวอปดีลเลอร์ (Swap Dealers Index/Chg)
+       พร้อมประเมิน Macro COT Positioning Bias เพื่อส่งต่อให้ Gemini AI วิเคราะห์ก่อนส่งเข้า Telegram
+    """
+    prev_macro = prev_state.get("macro_cot_oi", {}) if isinstance(prev_state, dict) else {}
+    res: Dict[str, object] = {
+        "has_oi_all": False,
+        "today_call_chg": str(prev_macro.get("today_call_chg", "")),
+        "today_put_chg": str(prev_macro.get("today_put_chg", "")),
+        "oi_zone_str": str(prev_macro.get("oi_zone_str", "")),
+        "next_contract": str(prev_macro.get("next_contract", "")),
+        "next_max_pain": str(prev_macro.get("next_max_pain", "")),
+        "monthly_contract": str(prev_macro.get("monthly_contract", "")),
+        "monthly_max_pain": str(prev_macro.get("monthly_max_pain", "")),
+        "monthly_walls": str(prev_macro.get("monthly_walls", "")),
+        "all_max_pain": str(prev_macro.get("all_max_pain", "")),
+        "has_cot": False,
+        "cot_date": str(prev_macro.get("cot_date", "")),
+        "cot_oi": str(prev_macro.get("cot_oi", "")),
+        "mm_net": str(prev_macro.get("mm_net", "")),
+        "mm_chg": str(prev_macro.get("mm_chg", "")),
+        "mm_index": prev_macro.get("mm_index", None),
+        "prod_net": str(prev_macro.get("prod_net", "")),
+        "prod_chg": str(prev_macro.get("prod_chg", "")),
+        "prod_index": prev_macro.get("prod_index", None),
+        "swap_net": str(prev_macro.get("swap_net", "")),
+        "swap_chg": str(prev_macro.get("swap_chg", "")),
+        "swap_index": prev_macro.get("swap_index", None),
+        "cot_bias": str(prev_macro.get("cot_bias", "ยังไม่มีข้อมูล COT")),
+        "cot_bias_code": str(prev_macro.get("cot_bias_code", "NEUTRAL")),
+        "summary_oi_line": str(prev_macro.get("summary_oi_line", "")),
+        "summary_cot_line": str(prev_macro.get("summary_cot_line", "")),
+    }
+
+    t_oi = str(text_oi_all or "")
+    if t_oi:
+        m_chg = re.search(
+            r"Call\s+[0-9,]+\s*\(([+\-−][0-9,]+)\)\s*Put\s+[0-9,]+\s*\(([+\-−][0-9,]+)\)",
+            t_oi, re.IGNORECASE
+        )
+        if m_chg:
+            res["today_call_chg"] = m_chg.group(1).replace("−", "-")
+            res["today_put_chg"] = m_chg.group(2).replace("−", "-")
+            res["has_oi_all"] = True
+
+        m_zone = re.search(r"โซน\s*([0-9]{4}\s*[–\-]\s*[0-9]{4})", t_oi)
+        if m_zone:
+            res["oi_zone_str"] = m_zone.group(1).replace(" ", "")
+            res["has_oi_all"] = True
+
+        m_all = re.search(r"รวม\s*[≤<=]\s*[A-Z0-9]+.*?([0-9]{4})\s*([+\-−][0-9.]+\s*SD)", t_oi, re.S)
+        if m_all:
+            res["all_max_pain"] = f"{m_all.group(1)} ({m_all.group(2).replace('−', '-')})"
+            res["has_oi_all"] = True
+
+        m_next = re.search(r"([A-Z0-9]{4,6})\s*ถัดไป.*?([0-9]{4})\s*([+\-−][0-9.]+\s*SD)", t_oi, re.S)
+        if m_next:
+            res["next_contract"] = m_next.group(1)
+            res["next_max_pain"] = f"{m_next.group(2)} ({m_next.group(3).replace('−', '-')})"
+            res["has_oi_all"] = True
+
+        m_mon = re.search(
+            r"([A-Z0-9]{4,6})\s*เดือน.*?([0-9]{4})\s*([+\-−][0-9.]+\s*SD)\s*([0-9]{4}/[0-9]{4})",
+            t_oi, re.S
+        )
+        if m_mon:
+            res["monthly_contract"] = m_mon.group(1)
+            res["monthly_max_pain"] = f"{m_mon.group(2)} ({m_mon.group(3).replace('−', '-')})"
+            res["monthly_walls"] = m_mon.group(4)
+            res["has_oi_all"] = True
+
+    t_cot = str(text_cot or "")
+    if t_cot and ("กองทุน" in t_cot or "ผู้ผลิต" in t_cot or "สวอปดีลเลอร์" in t_cot):
+        m_dt = re.search(r"ข้อมูล\s*([0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4})", t_cot)
+        if m_dt:
+            res["cot_date"] = m_dt.group(1)
+        m_oi_tot = re.search(r"OI\s+([0-9,]+\s*\([+\-−][0-9,]+\))", t_cot)
+        if m_oi_tot:
+            res["cot_oi"] = m_oi_tot.group(1).replace("−", "-")
+
+        # Parse group rows: label ... net (+102,942) chg (-9,399) %oi (25.2) index (24)
+        def _parse_cot_row(label_pat: str) -> Tuple[str, str, Optional[int]]:
+            m_r = re.search(
+                label_pat + r".*?([+\-−][0-9,]+)\s+([+\-−][0-9,]+)\s+[+\-−]?[0-9.]+\s+([0-9]{1,3})",
+                t_cot, re.S
+            )
+            if m_r:
+                return m_r.group(1).replace("−", "-"), m_r.group(2).replace("−", "-"), int(m_r.group(3))
+            return "", "", None
+
+        mm_n, mm_c, mm_i = _parse_cot_row(r"กองทุน(?!สุทธิ|\s*ย้อนหลัง)")
+        if mm_i is None:
+            m_mm_hdr = re.search(r"กองทุนสุทธิ\s*([+\-−][0-9,]+)\s*\(([+\-−][0-9,]+)\).*?Index\s*กองทุน\s*([0-9]{1,3})", t_cot, re.S)
+            if m_mm_hdr:
+                mm_n, mm_c, mm_i = m_mm_hdr.group(1).replace("−", "-"), m_mm_hdr.group(2).replace("−", "-"), int(m_mm_hdr.group(3))
+        if mm_i is not None:
+            res["mm_net"], res["mm_chg"], res["mm_index"] = mm_n, mm_c, mm_i
+            res["has_cot"] = True
+
+        pr_n, pr_c, pr_i = _parse_cot_row(r"ผู้ผลิต/ผู้ค้า")
+        if pr_i is not None:
+            res["prod_net"], res["prod_chg"], res["prod_index"] = pr_n, pr_c, pr_i
+            res["has_cot"] = True
+
+        sw_n, sw_c, sw_i = _parse_cot_row(r"สวอปดีลเลอร์")
+        if sw_i is not None:
+            res["swap_net"], res["swap_chg"], res["swap_index"] = sw_n, sw_c, sw_i
+            res["has_cot"] = True
+
+    # Evaluate Macro COT Regime
+    mm_idx = res.get("mm_index")
+    pr_idx = res.get("prod_index")
+    sw_idx = res.get("swap_index")
+    if isinstance(mm_idx, int):
+        pr_hi = isinstance(pr_idx, int) and pr_idx >= 70
+        sw_hi = isinstance(sw_idx, int) and sw_idx >= 65
+        pr_lo = isinstance(pr_idx, int) and pr_idx <= 30
+        sw_lo = isinstance(sw_idx, int) and sw_idx <= 35
+        if mm_idx <= 30 and (pr_hi or sw_hi):
+            res["cot_bias"] = "🟢 ฐานรับสถาบัน (กองทุนถูกเขย่าต่ำ + ผู้ผลิต/ดีลเลอร์ปิดชอร์ตหนัก)"
+            res["cot_bias_code"] = "BULLISH_FLOOR"
+        elif mm_idx >= 75 and (pr_lo or sw_lo):
+            res["cot_bias"] = "🔴 โซนอิ่มตัวด้านบน (กองทุนแน่น + ผู้ผลิต/ดีลเลอร์เพิ่มชอร์ต)"
+            res["cot_bias_code"] = "BEARISH_TOP"
+        elif mm_idx <= 35:
+            res["cot_bias"] = "🟢 กองทุนถือต่ำกว่าค่าเฉลี่ย (ดาวน์ไซด์ภาพใหญ่จำกัด)"
+            res["cot_bias_code"] = "BULLISH_FLOOR"
+        elif mm_idx >= 75:
+            res["cot_bias"] = "🟠 กองทุนถือแน่น (ระวังแรงขายทำกำไรภาพใหญ่)"
+            res["cot_bias_code"] = "BEARISH_TOP"
+        else:
+            res["cot_bias"] = "🟡 กลางกรอบ Macro (สมดุลระหว่างกองทุนและดีลเลอร์)"
+            res["cot_bias_code"] = "NEUTRAL"
+
+    # Build clean 1-line summaries
+    oi_parts = []
+    if res["today_call_chg"] or res["today_put_chg"]:
+        oi_parts.append(f"เปลี่ยน OI วันนี้ `C {res['today_call_chg']} / P {res['today_put_chg']}`")
+    if res["oi_zone_str"]:
+        oi_parts.append(f"โซน `{res['oi_zone_str']}`")
+    if res["next_max_pain"]:
+        oi_parts.append(f"ถัดไป `{res['next_contract']}` MP `{res['next_max_pain']}`")
+    if res["monthly_max_pain"]:
+        oi_parts.append(f"ภาพเดือน `{res['monthly_contract']}` MP `{res['monthly_max_pain']}` (กำแพง `{res['monthly_walls']}`)")
+    res["summary_oi_line"] = " | ".join(oi_parts) if oi_parts else "กำลังซิงก์ตาราง OI ทุกสัญญา"
+
+    if isinstance(mm_idx, int):
+        dt_lbl = f" ({res['cot_date']})" if res["cot_date"] else ""
+        pr_str = f" | ผู้ผลิต `Idx {pr_idx}` (`{res['prod_chg']}`)" if isinstance(pr_idx, int) else ""
+        sw_str = f" | สวอปดีลเลอร์ `Idx {sw_idx}` (`{res['swap_chg']}`)" if isinstance(sw_idx, int) else ""
+        res["summary_cot_line"] = (
+            f"COT{dt_lbl}: กองทุน `{res['mm_net']}` (`{res['mm_chg']}`, `Idx {mm_idx}`)"
+            f"{pr_str}{sw_str} -> {res['cot_bias']}"
+        )
+    else:
+        res["summary_cot_line"] = "รอซิงก์ข้อมูล COT รายสัปดาห์"
+
+    return res
+
+
+def _check_us_macro_news_guard(now_dt: Optional[datetime] = None) -> Dict[str, object]:
+    """
+    ระบบตรวจจับข่าวเศรษฐกิจใหญ่สหรัฐฯ (USD High-Impact: CPI / NFP / FOMC / Core PCE / PPI / GDP / Powell)
+    จากปฏิทิน ForexFactory JSON แบบเรียลไทม์:
+    - หากอยู่ภายใน -30 นาที ก่อนข่าวออก ถึง +15 นาที หลังข่าวออก -> เปิด NEWS_LOCK=True (เตือนห้ามตั้ง Pending สวนข่าว รอ IV Peak หักหัวลง)
+    - หากมีข่าวใหญ่สหรัฐฯ ภายใน 3 ชั่วโมงข้างหน้า -> แจ้งเตือนล่วงหน้าใน Telegram
+    """
+    cur = now_dt or now_th()
+    result: Dict[str, object] = {
+        "news_lock": False,
+        "event_title": "",
+        "event_time_th": "",
+        "minutes_to_event": None,
+        "banner": "",
+        "ai_note": "ไม่มีข่าวเศรษฐกิจใหญ่สหรัฐฯ (USD High-Impact) ในช่วง ±30 นาทีนี้",
+    }
+    if CONFIG.get("DRY_RUN"):
+        return result
+
+    high_kw = (
+        "CPI", "NON-FARM", "NFP", "FOMC", "FEDERAL FUNDS", "PCE", "PPI",
+        "GDP", "POWELL", "UNEMPLOYMENT", "RETAIL SALES", "ISM", "ADP", "JOLTS"
+    )
+    try:
+        r = requests.get(
+            "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+            timeout=6,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        if r.status_code == 200:
+            events = r.json()
+            if isinstance(events, list):
+                nearest_active = None
+                nearest_upcoming = None
+                for ev in events:
+                    if str(ev.get("country", "")).upper() != "USD":
+                        continue
+                    if str(ev.get("impact", "")).lower() != "high":
+                        continue
+                    title = str(ev.get("title", "")).strip()
+                    date_str = str(ev.get("date", "")).strip()
+                    if not date_str:
+                        continue
+                    try:
+                        ev_dt = datetime.fromisoformat(date_str).astimezone(TZ_TH)
+                    except Exception:
+                        continue
+                    diff_min = int(round((ev_dt - cur).total_seconds() / 60.0))
+                    is_key = any(k in title.upper() for k in high_kw)
+                    # Active lock window: -15 min (after release) to +30 min (before release)
+                    if -15 <= diff_min <= 30:
+                        if nearest_active is None or abs(diff_min) < abs(nearest_active[0]):
+                            nearest_active = (diff_min, title, ev_dt.strftime("%H:%M"))
+                    elif 30 < diff_min <= 180 and is_key:
+                        if nearest_upcoming is None or diff_min < nearest_upcoming[0]:
+                            nearest_upcoming = (diff_min, title, ev_dt.strftime("%H:%M"))
+
+                if nearest_active is not None:
+                    dmin, title, t_th = nearest_active
+                    when_txt = f"อีก {dmin} นาที" if dmin > 0 else f"เพิ่งออกเมื่อ {abs(dmin)} นาทีก่อน"
+                    result["news_lock"] = True
+                    result["event_title"] = title
+                    result["event_time_th"] = t_th
+                    result["minutes_to_event"] = dmin
+                    result["banner"] = (
+                        f"🚨 *[NEWS GUARD — ล็อกห้ามวาง Pending สวนข่าว!]*: ข่าวใหญ่สหรัฐฯ *{title}* เวลา `{t_th} น.` ({when_txt}) "
+                        f"-> งดวาง Pending ดักสวนก่อนข่าวออก และรอให้ IV พีคหักหัวลง (Vanna Crush) หลังข่าวจบก่อนเข้า!"
+                    )
+                    result["ai_note"] = f"ACTIVE NEWS LOCK: USD High-Impact '{title}' at {t_th} ICT ({when_txt}) — ห้ามวาง Pending รับมีดก่อนข่าว"
+                    return result
+
+                if nearest_upcoming is not None:
+                    dmin, title, t_th = nearest_upcoming
+                    result["event_title"] = title
+                    result["event_time_th"] = t_th
+                    result["minutes_to_event"] = dmin
+                    result["banner"] = (
+                        f"⏰ *[เตือนข่าวใหญ่สหรัฐฯ วันนี้]*: *{title}* เวลา `{t_th} น.` (อีก `{dmin}` นาที) "
+                        f"— เตรียมล็อกกำไรและงดวาง Pending สวนก่อนข่าวออก 30 นาที"
+                    )
+                    result["ai_note"] = f"UPCOMING USD High-Impact: '{title}' at {t_th} ICT (in {dmin} min)"
+                    return result
+    except Exception as e_news:
+        print(f"⚠️ ข้ามการดึงปฏิทินข่าวสหรัฐฯ ชั่วคราว: {e_news}")
+    return result
+
+
 def compute_institutional_quant_models(
     snap: HizeirisSnapshot,
     exact_calc: Dict,
@@ -4789,6 +5065,8 @@ def build_clean_section_messages(
     prev_state: Optional[Dict] = None,
     inst_quant: Optional[Dict[str, object]] = None,
     signal_ledger: Optional[Dict[str, object]] = None,
+    macro_cot_oi: Optional[Dict[str, object]] = None,
+    news_guard: Optional[Dict[str, object]] = None,
 ) -> List[str]:
     """
     ฉบับกระชับ อ่านง่าย ไม่รกแชต (ลดจาก 14 ข้อความ เหลือเพียง 3 ข้อความหลักเท่านั้น!):
@@ -4808,6 +5086,9 @@ def build_clean_section_messages(
     r_sig = _evaluate_research_signals(snap, exact_calc, prev_state)
     iq = inst_quant or compute_institutional_quant_models(snap, exact_calc, round_history)
     led = signal_ledger or {"summary_str": "กำลังเก็บสถิติจริง"}
+    mco = macro_cot_oi or {"summary_cot_line": "รอซิงก์ข้อมูล COT", "summary_oi_line": "รอซิงก์ตาราง OI ทุกสัญญา"}
+    ng = news_guard or {"news_lock": False, "banner": "", "ai_note": ""}
+    news_banner = (str(ng.get("banner", "")) + "\n") if ng.get("banner") else ""
 
     def _get_ft_badge(ticket: Dict[str, object]) -> Tuple[str, str]:
         st = str(ticket.get("short_title", ""))
@@ -4872,7 +5153,7 @@ def build_clean_section_messages(
     msg_1 = (
         f"⚡ *สรุปหน้างาน & โพยจุดเข้า ({snap.contract_name} | {snap.round_str})*\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"{dte_lock_banner}"
+        f"{dte_lock_banner}{news_banner}"
         f"{r_sig['session_mode']}\n"
         f"{(r_sig['vanna_trigger'] + chr(10)) if r_sig['vanna_trigger'] else ''}"
         f"🥇 *Spot ปัจจุบัน*: *`{spot:,.2f}`* _(เปิดเช้า `{open_spot:,.2f}` | สูง/ต่ำวันนี้ `{sess_hi:,.2f} / {sess_lo:,.2f}` | `{mvc['z_from_open']}`)_\n"
@@ -4920,7 +5201,10 @@ def build_clean_section_messages(
         f"   • *3 โหมดเจ้ามือ*: Std(`+C/-P`) `{iq['dealer_models']['standard']['net_gex_m']:+.1f}$M` | ShortWings(`-C/-P`) `{iq['dealer_models']['short_wings']['net_gex_m']:+.1f}$M` | GoldRally(`-C/+P`) `{iq['dealer_models']['gold_rally']['net_gex_m']:+.1f}$M`\n"
         f"   • *Dollar Delta สูงสุด*: Strike `{iq['top_dd_row']['strike']}` (`{iq['top_dd_row']['role_tag']}`) = `{iq['top_dd_row']['dollar_delta_m']:+.2f}$M`\n"
         f"   • *Verified Win Rate*: {led['summary_str']}\n\n"
-        f"5️⃣ *บันทึกสถานะ First Touch วันนี้*: {touched_str}"
+        f"5️⃣ *ภาพใหญ่ Macro COT & OI ทุกสัญญา*:\n"
+        f"   • {mco['summary_cot_line']}\n"
+        f"   • {mco['summary_oi_line']}\n\n"
+        f"6️⃣ *บันทึกสถานะ First Touch วันนี้*: {touched_str}"
     )
 
     b_win, _ = _compute_setup_win_rate_and_reasons(best_buy, snap, exact_calc, "first")
@@ -4978,7 +5262,7 @@ def build_clean_section_messages(
     msg_3 = (
         f"🏆 *บทสรุปฟันธง: แผนการเล่นฉบับเข้าใจง่าย (อิงราคาจริง `{spot:,.2f}`)*\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"{vol_exp_warn}"
+        f"{news_banner}{vol_exp_warn}"
         f"🚦 *ตอนนี้ควรทำอะไรทันที?*: {action_now}\n\n"
         f"🟢 *จุดเข้า BUY ที่ดีที่สุดตอนนี้ (First Touch)*: *{best_buy['short_title']}*\n"
         f"   • เข้า BUY ที่ *`{best_buy['entry_spot']}`* -> TP `{best_buy['tp1']} / {best_buy['tp2']}` | SL ปกติ `{best_buy['sl_bozovic']}` (ชนะ *{b_pct_str}*)\n"
@@ -5000,6 +5284,7 @@ def _build_institutional_deterministic_verdict(
     exact_calc: Dict,
     iq: Dict[str, object],
     first_touch_map: Optional[Dict] = None,
+    macro_cot_oi: Optional[Dict[str, object]] = None,
 ) -> str:
     """บทวิเคราะห์มาตรฐานสถาบันแบบคำนวณตรง (ใช้เมื่อโควต้า Gemini API เต็มหรือ Dry Run)"""
     mvc = exact_calc["morning_vs_current"]
@@ -5010,7 +5295,8 @@ def _build_institutional_deterministic_verdict(
         f"*5-Pillar Score `{iq['confluence_score']:+d}/100` (Conf `{iq['confidence_pct']}%`, {iq['signal_bias']})*: "
         f"โหมด `{iq['quadrant_code']}` | {iq['gex_zone']} (`Net GEX {iq['net_gex_m']:+.1f}$M`, Flip `{iq['gamma_flip']:,.2f}`) | "
         f"Vanna `-1% IV` = `{iq['vanna_crush_gc']:+.1f} GC`, Charm = `{iq['charm_1h_gc']:+.1f} GC/h` | "
-        f"`VRP {vrp_val:+.2f}%` ({vrp_read}) | `25D RR {iq['rr_25d']:+.2f}%` (`ΔSurface {iq['parallel_repricing']:+.2f}%` vs `Drift {iq['skew_drift']:+.2f}%`) -> "
+        f"`VRP {vrp_val:+.2f}%` ({vrp_read}) | `25D RR {iq['rr_25d']:+.2f}%` (`ΔSurface {iq['parallel_repricing']:+.2f}%` vs `Drift {iq['skew_drift']:+.2f}%`) | "
+        f"ภาพใหญ่: {(macro_cot_oi or {}).get('cot_bias', 'กลางกรอบ')} (เดือน {(macro_cot_oi or {}).get('monthly_contract', 'OGF')} MP {(macro_cot_oi or {}).get('monthly_max_pain', '-')}) -> "
         f"ยึดกฎ First Touch เฉพาะด่านสดใหม่และคุม SL 8 จุดตามกรอบวิจัยอย่างเคร่งครัด"
     )
 
@@ -5025,28 +5311,36 @@ def synthesize_full_report_messages(
     first_touch_map: Optional[Dict] = None,
     inst_quant: Optional[Dict[str, object]] = None,
     signal_ledger: Optional[Dict[str, object]] = None,
+    macro_cot_oi: Optional[Dict[str, object]] = None,
+    news_guard: Optional[Dict[str, object]] = None,
 ) -> List[str]:
     iq = inst_quant or compute_institutional_quant_models(snap, exact_calc, round_history)
-    det_verdict = _build_institutional_deterministic_verdict(snap, exact_calc, iq, first_touch_map)
+    mco = macro_cot_oi or {"summary_cot_line": "รอซิงก์ COT", "summary_oi_line": "รอซิงก์ OI ทุกสัญญา", "cot_bias": "กลางกรอบ"}
+    ng = news_guard or {"news_lock": False, "banner": "", "ai_note": "ไม่มีข่าวใหญ่สหรัฐฯ ใกล้เคียง"}
+    det_verdict = _build_institutional_deterministic_verdict(snap, exact_calc, iq, first_touch_map, mco)
 
     if CONFIG["DRY_RUN"] or api_key == "YOUR_GEMINI_API_KEY_HERE" or not capture:
-        return build_clean_section_messages(snap, exact_calc, round_history, det_verdict, first_touch_map, prev_state, iq, signal_ledger)
+        return build_clean_section_messages(snap, exact_calc, round_history, det_verdict, first_touch_map, prev_state, iq, signal_ledger, mco, ng)
 
     tb = exact_calc["sd_table_exact"]
     ws = exact_calc["walls_spot"]
     mvc = exact_calc["morning_vs_current"]
     prompt = (
         "คุณคือ Institutional Gold Derivatives Quant Strategist (มาตรฐานกองทุนสถาบัน — ห้ามใช้ ICT/SMC/RSI/MACD เด็ดขาด)\n"
-        "จงวิเคราะห์ภาพหน้าจอเว็บ Hizeiris ทั้ง 2 ภาพร่วมกับข้อมูล Quant Data Science ด้านล่าง แล้วสรุปเป็นภาษาไทยกระชับเฉียบคม **เพียง 3 บรรทัด** "
+        "จงวิเคราะห์ภาพหน้าจอเว็บ Hizeiris ทั้ง 3 ภาพ (SD·diff, CME·Vol, OI ทุกสัญญา) ร่วมกับข้อมูล 5-Pillar + Macro COT ด้านล่าง แล้วสรุปเป็นภาษาไทยกระชับเฉียบคม **เพียง 4 บรรทัด** "
         "(ห้ามใช้ ** ให้ใช้ * ตัวเดียวสำหรับตัวหนา):\n"
-        "- บรรทัด 1: วิเคราะห์ว่าฝั่ง Dealer กำลังเบรกราคาหรือเร่งราคา จาก Net GEX / Gamma Flip, VRP (IV vs 12h RV), 4-State Quadrant และ Term Structure\n"
-        "- บรรทัด 2: วิเคราะห์พฤติกรรมเส้นเขียว Vol สด (ซ้าย/ขวา) เทียบโฟลว์ Intraday Put/Call และกำแพง OI ว่าแรงกดดันจริงไปทางไหน\n"
-        "- บรรทัด 3: ฟันธงกลยุทธ์ที่เหมาะสมที่สุดในรอบนี้ภายใต้กฎ First Touch Only (ระบุชัดว่าด่านไหนควรรอ หรือห้ามรับมีด)\n\n"
+        "- บรรทัด 1: วิเคราะห์ฝั่ง Dealer (Net GEX / Gamma Flip, Vanna, Charm, VRP และ 4-State Quadrant) ว่ากำลังเบรกราคาหรือเร่งราคา\n"
+        "- บรรทัด 2: วิเคราะห์พฤติกรรมเส้นเขียว Vol สด (ซ้าย/ขวา), 25D RR/ΔSurface เทียบโฟลว์ Intraday Put/Call และการเปลี่ยนแปลง OI วันนี้\n"
+        "- บรรทัด 3: เชื่อมโยงภาพใหญ่ Macro COT (กองทุน vs ผู้ผลิต/สวอปดีลเลอร์) และ Max Pain ภาพเดือน ว่าสอดคล้องหรือขัดแย้งกับกรอบ 0DTE วันนี้\n"
+        "- บรรทัด 4: ฟันธงกลยุทธ์ที่ได้เปรียบที่สุดในรอบนี้ภายใต้กฎ First Touch Only (ระบุชัดด่านไหนควรรอ หรือห้ามรับมีด)\n\n"
         f"Spot: {exact_calc['spot']:.2f} | Open: {exact_calc['open_spot']:.2f} ({mvc['z_from_open']}) | DTE: {snap.dte:.2f}\n"
         f"VRP: {iq['vrp']:+.2f}% (ATM IV {snap.atm_iv:.2f}% vs 12h RV {iq['rv_12h']:.2f}%, GARCH {iq['garch_vol']:.2f}%) | Quadrant: {iq['quadrant_code']}\n"
-        f"5-Pillar Confluence Score: {iq['confluence_score']:+d}/100 (Conf {iq['confidence_pct']}%, {iq['signal_bias']}) | P1:{iq['p1_score']:+d} P2:{iq['p2_score']:+d} P3:{iq['p3_score']:+d} P4:{iq['p4_score']:+d} P5:{iq['p5_score']:+d}\n"
+        f"5-Pillar Score: {iq['confluence_score']:+d}/100 (Conf {iq['confidence_pct']}%, {iq['signal_bias']}) | P1:{iq['p1_score']:+d} P2:{iq['p2_score']:+d} P3:{iq['p3_score']:+d} P4:{iq['p4_score']:+d} P5:{iq['p5_score']:+d}\n"
         f"Vanna(-1% IV): {iq['vanna_crush_gc']:+.1f} GC ({iq['vanna_notional_m']:+.2f}$M) | Charm(+1h): {iq['charm_1h_gc']:+.1f} GC/h | 25D RR: {iq['rr_25d']:+.2f}% (dSurface {iq['parallel_repricing']:+.2f}% vs Drift {iq['skew_drift']:+.2f}%)\n"
         f"Term Structure: {iq['term_short']} | Net Dealer GEX: {iq['gex_zone']} ({iq['net_gex_m']:+.2f}$M/1%, Gamma Flip {iq['gamma_flip']:.2f})\n"
+        f"Macro COT: {mco['summary_cot_line']}\n"
+        f"Multi-Expiry OI: {mco['summary_oi_line']}\n"
+        f"US Macro News Guard: {ng.get('ai_note', 'None')}\n"
         f"Walls: PutWall {ws['put_wall_spot']:.2f} | MaxPain {ws['max_pain_spot']:.2f} | CallWall {ws['call_wall_spot']:.2f}\n"
         f"1SD: {tb['buy_1sd']:.2f}/{tb['sell_1sd']:.2f} | 2SD: {tb['buy_2sd']:.2f}/{tb['sell_2sd']:.2f}"
     )
@@ -5055,15 +5349,14 @@ def synthesize_full_report_messages(
         ai_audit = call_gemini_rest_fast(
             api_key=api_key,
             prompt_text=prompt,
-            image_paths=capture["screenshot_paths"][:2],
-            timeout_sec=35,
+            image_paths=capture["screenshot_paths"][:3],
+            timeout_sec=40,
         )
-        # จำกัดความยาวไม่ให้รกแชต
-        ai_audit = ai_audit.strip()[:750]
+        ai_audit = ai_audit.strip()[:920]
     except Exception:
         ai_audit = det_verdict
 
-    return build_clean_section_messages(snap, exact_calc, round_history, ai_audit, first_touch_map, prev_state, iq, signal_ledger)
+    return build_clean_section_messages(snap, exact_calc, round_history, ai_audit, first_touch_map, prev_state, iq, signal_ledger, mco, ng)
 
 
 def _prepare_fast_telegram_image(path: str) -> str:
@@ -5259,6 +5552,8 @@ def write_mt5_signal_files(
     exact_calc: Dict,
     first_touch_map: Dict[str, Dict[str, object]],
     today_str: str,
+    macro_cot_oi: Optional[Dict[str, object]] = None,
+    news_guard: Optional[Dict[str, object]] = None,
 ) -> None:
     """
     สร้างไฟล์สัญญาณ mt5_signal.txt และ mt5_signal.json อัปเดตขึ้น GitHub ทุกรอบ
@@ -5296,6 +5591,11 @@ def write_mt5_signal_files(
         f"ROUND_STR={snap.round_str}",
         f"DTE={snap.dte:.2f}",
         f"DTE_LOCK={dte_lock}",
+        f"NEWS_LOCK={1 if (news_guard or {}).get('news_lock') else 0}",
+        f"NEWS_EVENT={(news_guard or {}).get('event_title', '')}",
+        f"COT_BIAS={(macro_cot_oi or {}).get('cot_bias_code', 'NEUTRAL')}",
+        f"COT_MM_IDX={(macro_cot_oi or {}).get('mm_index', -1) if (macro_cot_oi or {}).get('mm_index') is not None else -1}",
+        f"COT_PROD_IDX={(macro_cot_oi or {}).get('prod_index', -1) if (macro_cot_oi or {}).get('prod_index') is not None else -1}",
         f"OPEN_SPOT={exact_calc['open_spot']:.2f}",
         f"SPOT_NOW={exact_calc['spot']:.2f}",
         f"PUT_WALL={ws['put_wall_spot']:.2f}",
@@ -5515,8 +5815,14 @@ def run_once():
 
     first_touch_map = _evaluate_first_touch_status(exact_calc["spot"], tb, exact_calc["walls_spot"], prev_state, today_str, day_high=api_day_high, day_low=api_day_low, contract_name=snap.contract_name)
     inst_quant = compute_institutional_quant_models(snap, exact_calc, round_history)
+    macro_cot_oi = parse_macro_oi_and_cot(
+        cap.get("text_oi_all", "") if isinstance(cap, dict) else "",
+        cap.get("text_cot", "") if isinstance(cap, dict) else "",
+        prev_state,
+    )
+    news_guard = _check_us_macro_news_guard()
     signal_ledger = _update_verified_signal_ledger(prev_state, snap, exact_calc, first_touch_map, today_str)
-    section_messages = synthesize_full_report_messages(snap, exact_calc, cap, CONFIG["GEMINI_API_KEY"], prev_state, round_history, first_touch_map, inst_quant, signal_ledger)
+    section_messages = synthesize_full_report_messages(snap, exact_calc, cap, CONFIG["GEMINI_API_KEY"], prev_state, round_history, first_touch_map, inst_quant, signal_ledger, macro_cot_oi, news_guard)
     eod_sent_contract = str(prev_state.get("eod_scorecard_sent_contract", "")) if prev_state else ""
     now_eod = now_th()
     if now_eod.hour == 1 and 0 <= now_eod.minute <= 29 and eod_sent_contract != snap.contract_name:
@@ -5533,6 +5839,19 @@ def run_once():
     inst_dash_photo = render_institutional_dealer_dashboard_image(snap, exact_calc, inst_quant, signal_ledger)
     if inst_dash_photo is not None:
         closing_photos.append(inst_dash_photo)
+
+    # ส่งภาพกราฟ COT สัปดาห์ละ 1 ครั้งเมื่อตรวจพบวันที่รายงาน CFTC ใหม่ (เช่น รอบแรกเช้าวันจันทร์)
+    cot_chart_sent_date = str(prev_state.get("cot_chart_sent_date", "")) if prev_state else ""
+    cur_cot_date = str(macro_cot_oi.get("cot_date", ""))
+    shot_cot_path = str(cap.get("shot_cot", "")) if isinstance(cap, dict) else ""
+    if cur_cot_date and cur_cot_date != cot_chart_sent_date and shot_cot_path and os.path.exists(shot_cot_path):
+        closing_photos.append((
+            shot_cot_path,
+            f"🏦 *[ภาพที่ 7] Weekly Macro COT Digest (ข้อมูล CFTC {cur_cot_date})*\n• {macro_cot_oi.get('summary_cot_line', '')}",
+        ))
+        cot_chart_sent_date = cur_cot_date
+        print(f"🏦 เพิ่มภาพ Weekly Macro COT Digest ({cur_cot_date}) ส่งสัปดาห์ละ 1 ครั้งเรียบร้อย!")
+
     if not CONFIG["DRY_RUN"] and closing_photos:
         send_telegram_photos(
             closing_photos,
@@ -5540,7 +5859,7 @@ def run_once():
             CONFIG["TELEGRAM_CHAT_ID"],
         )
 
-    write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str)
+    write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str, macro_cot_oi, news_guard)
     save_and_push_state(CONFIG["STATE_FILE"], {
         "trading_day": today_str,
         "contract_name": snap.contract_name,
@@ -5569,6 +5888,8 @@ def run_once():
         "touched_zones": first_touch_map.get("_raw_touched_map", {}),
         "eod_scorecard_sent_contract": eod_sent_contract,
         "signal_ledger": signal_ledger,
+        "macro_cot_oi": macro_cot_oi,
+        "cot_chart_sent_date": cot_chart_sent_date,
         "round_history": round_history,
     })
     print("🎉 ส่งรูปกราฟ 4 ภาพ และรายงานที่ล็อกราคาเปิดตรงกับหน้าเว็บ Hizeiris 100% เข้า Telegram เสร็จสมบูรณ์!")
