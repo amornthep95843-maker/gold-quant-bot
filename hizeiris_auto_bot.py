@@ -4358,90 +4358,173 @@ def parse_macro_oi_and_cot(
     return res
 
 
-def _check_us_macro_news_guard(now_dt: Optional[datetime] = None) -> Dict[str, object]:
+def _describe_gold_news_impact(title: str, impact_level: str) -> str:
+    """อธิบายผลกระทบของข่าวสหรัฐฯ ต่อราคาทองคำ (XAU/USD) และ Implied Volatility (IV) แบบกระชับ"""
+    t = title.upper()
+    if any(k in t for k in ("CPI", "PCE", "PPI", "INFLATION")):
+        return "เงินเฟ้อสหรัฐฯ: สูงกว่าคาด=กดทองลง / ต่ำกว่าคาด=หนุนทองพุ่ง (IV สไปก์แรง)"
+    if any(k in t for k in ("NON-FARM", "NFP", "UNEMPLOYMENT", "PAYROLL", "ADP", "JOBLESS", "JOLTS")):
+        return "ตลาดแรงงาน: แข็งแกร่งกว่าคาด=กดทอง / อ่อนแอกว่าคาด=หนุนทอง (ระวังสวิง 2 ทาง)"
+    if any(k in t for k in ("FOMC", "FEDERAL FUNDS", "POWELL", "FED ", "RATE")):
+        return "ดอกเบี้ยเฟด: Hawkish=กดทองแรง / Dovish=หนุนทอง (IV พีคก่อนข่าว แล้ว Vanna Crush หลังแถลง)"
+    if any(k in t for k in ("GDP", "RETAIL SALES", "ISM", "PMI", "DURABLE", "CONSUMER")):
+        return "เศรษฐกิจสหรัฐฯ: สูงกว่าคาด=กดทอง / ต่ำกว่าคาด=หนุนทอง"
+    if impact_level == "High":
+        return "ข่าวกล่องแดงสหรัฐฯ: ระวังสเปรดถ่าง + IV พุ่งช่วงข่าวออก"
+    return "ข่าวกล่องส้มสหรัฐฯ: เพิ่มความผันผวนระยะสั้นช่วงประกาศ"
+
+
+def _check_us_macro_news_guard(
+    now_dt: Optional[datetime] = None,
+    events_override: Optional[List[Dict]] = None,
+) -> Dict[str, object]:
     """
-    ระบบตรวจจับข่าวเศรษฐกิจใหญ่สหรัฐฯ (USD High-Impact: CPI / NFP / FOMC / Core PCE / PPI / GDP / Powell)
-    จากปฏิทิน ForexFactory JSON แบบเรียลไทม์:
-    - หากอยู่ภายใน -30 นาที ก่อนข่าวออก ถึง +15 นาที หลังข่าวออก -> เปิด NEWS_LOCK=True (เตือนห้ามตั้ง Pending สวนข่าว รอ IV Peak หักหัวลง)
-    - หากมีข่าวใหญ่สหรัฐฯ ภายใน 3 ชั่วโมงข้างหน้า -> แจ้งเตือนล่วงหน้าใน Telegram
+    ระบบปฏิทินข่าวสหรัฐฯ รายวัน + News Guard (USD High & Medium Impact):
+    1) ดึงรายการข่าว USD วันเทรด CME ปัจจุบันทั้งหมด (06:00 น. วันนี้ ถึง 05:59 น. เช้าวันถัดไป รวมข่าวหลังเที่ยงคืนเช่น FOMC 02:00 น.)
+    2) แสดงเวลาไทย, ชื่อข่าว, ระดับผลกระทบ (🔴 High / 🟠 Medium), Forecast/Prev และผลกระทบต่อทองคำ/IV
+    3) หากอยู่ภายใน -30 นาที ก่อนข่าวกล่องแดง ถึง +15 นาที หลังข่าวออก -> เปิด NEWS_LOCK=True (เตือน + ล็อก EA MT5)
     """
     cur = now_dt or now_th()
+    # กำหนดกรอบวันเทรด CME (06:00 น. ถึง 05:59 น. วันถัดไป)
+    cme_day_start = cur.replace(hour=6, minute=0, second=0, microsecond=0)
+    if cur.hour < 6:
+        cme_day_start = cme_day_start - timedelta(days=1)
+    cme_day_end = cme_day_start + timedelta(hours=24)
+
     result: Dict[str, object] = {
         "news_lock": False,
         "event_title": "",
         "event_time_th": "",
         "minutes_to_event": None,
         "banner": "",
-        "ai_note": "ไม่มีข่าวเศรษฐกิจใหญ่สหรัฐฯ (USD High-Impact) ในช่วง ±30 นาทีนี้",
+        "today_events": [],
+        "today_schedule_block": "   • 🟢 วันนี้ไม่มีข่าวเศรษฐกิจใหญ่สหรัฐฯ (USD High/Medium) — โฟกัสโครงสร้าง OI/SD ได้เต็มที่",
+        "ai_note": "ไม่มีข่าวเศรษฐกิจใหญ่สหรัฐฯ (USD High-Impact) ในช่วงนี้",
     }
-    if CONFIG.get("DRY_RUN"):
+
+    events = events_override
+    if events is None:
+        if CONFIG.get("DRY_RUN"):
+            return result
+        try:
+            r = requests.get(
+                "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
+                timeout=6,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            if r.status_code == 200 and isinstance(r.json(), list):
+                events = r.json()
+        except Exception as e_news:
+            print(f"⚠️ ข้ามการดึงปฏิทินข่าวสหรัฐฯ ชั่วคราว: {e_news}")
+            result["today_schedule_block"] = "   • ⚪ ไม่สามารถเชื่อมต่อปฏิทินข่าวชั่วคราว (เช็กข่าวใหญ่สหรัฐฯ หน้างานเพิ่มเติม)"
+            return result
+
+    if not isinstance(events, list):
         return result
 
     high_kw = (
         "CPI", "NON-FARM", "NFP", "FOMC", "FEDERAL FUNDS", "PCE", "PPI",
         "GDP", "POWELL", "UNEMPLOYMENT", "RETAIL SALES", "ISM", "ADP", "JOLTS"
     )
-    try:
-        r = requests.get(
-            "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
-            timeout=6,
-            headers={"User-Agent": "Mozilla/5.0"},
+    nearest_active = None
+    nearest_upcoming = None
+    today_list: List[Dict[str, object]] = []
+
+    for ev in events:
+        if str(ev.get("country", "")).upper() != "USD":
+            continue
+        imp_raw = str(ev.get("impact", "")).strip()
+        imp_low = imp_raw.lower()
+        if imp_low not in ("high", "medium"):
+            continue
+        title = str(ev.get("title", "")).strip()
+        date_str = str(ev.get("date", "")).strip()
+        if not date_str or not title:
+            continue
+        try:
+            ev_dt = datetime.fromisoformat(date_str).astimezone(TH_TZ)
+        except Exception:
+            continue
+
+        diff_min = int(round((ev_dt - cur).total_seconds() / 60.0))
+        imp_std = "High" if imp_low == "high" else "Medium"
+
+        # เก็บข่าวทั้งหมดในรอบวันเทรด CME ปัจจุบัน (06:00 - 05:59 น.)
+        if cme_day_start <= ev_dt < cme_day_end:
+            fc = str(ev.get("forecast", "") or "").strip()
+            pv = str(ev.get("previous", "") or "").strip()
+            fp_txt = ""
+            if fc or pv:
+                fp_txt = f" (คาด `{fc or '-'}` / ก่อน `{pv or '-'}`)"
+            if diff_min < -15:
+                st_txt = "✅ ออกแล้ว"
+            elif -15 <= diff_min <= 30 and imp_std == "High":
+                st_txt = "🚨 กำลังออก/ใกล้มาก!"
+            elif diff_min <= 0:
+                st_txt = "⚡ เพิ่งประกาศ"
+            elif diff_min < 60:
+                st_txt = f"⏳ อีก {diff_min} นาที"
+            else:
+                st_txt = f"⏳ อีก {diff_min // 60} ชม. {diff_min % 60} น."
+
+            today_list.append({
+                "sort_ts": ev_dt.timestamp(),
+                "time_th": ev_dt.strftime("%H:%M"),
+                "title": title,
+                "impact": imp_std,
+                "badge": "🔴 High" if imp_std == "High" else "🟠 Med",
+                "status_txt": st_txt,
+                "fp_txt": fp_txt,
+                "gold_impact": _describe_gold_news_impact(title, imp_std),
+                "diff_min": diff_min,
+            })
+
+        # ตรวจเงื่อนไข News Lock เฉพาะข่าวกล่องแดง (High Impact)
+        if imp_std == "High":
+            is_key = any(k in title.upper() for k in high_kw)
+            if -15 <= diff_min <= 30:
+                if nearest_active is None or abs(diff_min) < abs(nearest_active[0]):
+                    nearest_active = (diff_min, title, ev_dt.strftime("%H:%M"))
+            elif 30 < diff_min <= 180 and is_key:
+                if nearest_upcoming is None or diff_min < nearest_upcoming[0]:
+                    nearest_upcoming = (diff_min, title, ev_dt.strftime("%H:%M"))
+
+    today_list.sort(key=lambda x: float(x["sort_ts"]))
+    result["today_events"] = today_list
+
+    if today_list:
+        sched_lines = []
+        for item in today_list[:6]:
+            line_a = f"   • `{item['time_th']} น.` {item['badge']} *{item['title']}*{item['fp_txt']} ({item['status_txt']})"
+            line_b = f"     ↳ _{item['gold_impact']}_"
+            sched_lines.append(line_a + chr(10) + line_b)
+        result["today_schedule_block"] = chr(10).join(sched_lines)
+        ai_ev_str = "; ".join(f"{x['time_th']} {x['impact']} {x['title']}" for x in today_list[:5])
+        result["ai_note"] = f"ข่าวสหรัฐฯ วันนี้: {ai_ev_str}"
+
+    if nearest_active is not None:
+        dmin, title, t_th = nearest_active
+        when_txt = f"อีก {dmin} นาที" if dmin > 0 else f"เพิ่งออกเมื่อ {abs(dmin)} นาทีก่อน"
+        result["news_lock"] = True
+        result["event_title"] = title
+        result["event_time_th"] = t_th
+        result["minutes_to_event"] = dmin
+        result["banner"] = (
+            f"🚨 *[NEWS GUARD — ล็อกห้ามวาง Pending สวนข่าว!]*: ข่าวใหญ่สหรัฐฯ *{title}* เวลา `{t_th} น.` ({when_txt}) "
+            f"-> งดวาง Pending ดักสวนก่อนข่าวออก และรอให้ IV พีคหักหัวลง (Vanna Crush) หลังข่าวจบก่อนเข้า!"
         )
-        if r.status_code == 200:
-            events = r.json()
-            if isinstance(events, list):
-                nearest_active = None
-                nearest_upcoming = None
-                for ev in events:
-                    if str(ev.get("country", "")).upper() != "USD":
-                        continue
-                    if str(ev.get("impact", "")).lower() != "high":
-                        continue
-                    title = str(ev.get("title", "")).strip()
-                    date_str = str(ev.get("date", "")).strip()
-                    if not date_str:
-                        continue
-                    try:
-                        ev_dt = datetime.fromisoformat(date_str).astimezone(TZ_TH)
-                    except Exception:
-                        continue
-                    diff_min = int(round((ev_dt - cur).total_seconds() / 60.0))
-                    is_key = any(k in title.upper() for k in high_kw)
-                    # Active lock window: -15 min (after release) to +30 min (before release)
-                    if -15 <= diff_min <= 30:
-                        if nearest_active is None or abs(diff_min) < abs(nearest_active[0]):
-                            nearest_active = (diff_min, title, ev_dt.strftime("%H:%M"))
-                    elif 30 < diff_min <= 180 and is_key:
-                        if nearest_upcoming is None or diff_min < nearest_upcoming[0]:
-                            nearest_upcoming = (diff_min, title, ev_dt.strftime("%H:%M"))
+        result["ai_note"] = f"ACTIVE NEWS LOCK: USD High-Impact '{title}' at {t_th} ICT ({when_txt}) | {result['ai_note']}"
+    elif nearest_upcoming is not None:
+        dmin, title, t_th = nearest_upcoming
+        result["event_title"] = title
+        result["event_time_th"] = t_th
+        result["minutes_to_event"] = dmin
+        result["banner"] = (
+            f"⏰ *[เตือนข่าวใหญ่สหรัฐฯ วันนี้]*: *{title}* เวลา `{t_th} น.` (อีก `{dmin}` นาที) "
+            f"— เตรียมล็อกกำไรและงดวาง Pending สวนก่อนข่าวออก 30 นาที"
+        )
+        result["ai_note"] = f"UPCOMING USD High-Impact: '{title}' at {t_th} ICT (in {dmin} min) | {result['ai_note']}"
 
-                if nearest_active is not None:
-                    dmin, title, t_th = nearest_active
-                    when_txt = f"อีก {dmin} นาที" if dmin > 0 else f"เพิ่งออกเมื่อ {abs(dmin)} นาทีก่อน"
-                    result["news_lock"] = True
-                    result["event_title"] = title
-                    result["event_time_th"] = t_th
-                    result["minutes_to_event"] = dmin
-                    result["banner"] = (
-                        f"🚨 *[NEWS GUARD — ล็อกห้ามวาง Pending สวนข่าว!]*: ข่าวใหญ่สหรัฐฯ *{title}* เวลา `{t_th} น.` ({when_txt}) "
-                        f"-> งดวาง Pending ดักสวนก่อนข่าวออก และรอให้ IV พีคหักหัวลง (Vanna Crush) หลังข่าวจบก่อนเข้า!"
-                    )
-                    result["ai_note"] = f"ACTIVE NEWS LOCK: USD High-Impact '{title}' at {t_th} ICT ({when_txt}) — ห้ามวาง Pending รับมีดก่อนข่าว"
-                    return result
-
-                if nearest_upcoming is not None:
-                    dmin, title, t_th = nearest_upcoming
-                    result["event_title"] = title
-                    result["event_time_th"] = t_th
-                    result["minutes_to_event"] = dmin
-                    result["banner"] = (
-                        f"⏰ *[เตือนข่าวใหญ่สหรัฐฯ วันนี้]*: *{title}* เวลา `{t_th} น.` (อีก `{dmin}` นาที) "
-                        f"— เตรียมล็อกกำไรและงดวาง Pending สวนก่อนข่าวออก 30 นาที"
-                    )
-                    result["ai_note"] = f"UPCOMING USD High-Impact: '{title}' at {t_th} ICT (in {dmin} min)"
-                    return result
-    except Exception as e_news:
-        print(f"⚠️ ข้ามการดึงปฏิทินข่าวสหรัฐฯ ชั่วคราว: {e_news}")
     return result
 
 
@@ -5204,7 +5287,9 @@ def build_clean_section_messages(
         f"5️⃣ *ภาพใหญ่ Macro COT & OI ทุกสัญญา*:\n"
         f"   • {mco['summary_cot_line']}\n"
         f"   • {mco['summary_oi_line']}\n\n"
-        f"6️⃣ *บันทึกสถานะ First Touch วันนี้*: {touched_str}"
+        f"6️⃣ *ปฏิทินข่าวสหรัฐฯ วันนี้ (USD High/Medium & ผลกระทบต่อทอง)*:\n"
+        f"{ng.get('today_schedule_block', '   • 🟢 วันนี้ไม่มีข่าวใหญ่สหรัฐฯ')}\n\n"
+        f"7️⃣ *บันทึกสถานะ First Touch วันนี้*: {touched_str}"
     )
 
     b_win, _ = _compute_setup_win_rate_and_reasons(best_buy, snap, exact_calc, "first")
