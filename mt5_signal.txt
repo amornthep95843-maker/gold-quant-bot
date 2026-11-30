@@ -1,5 +1,9 @@
 TRADING_DAY=2026-11-30
+<<<<<<< Updated upstream
 UPDATED_TH=2026-11-30 22:06
+=======
+UPDATED_TH=2026-11-30 22:08
+>>>>>>> Stashed changes
 CONTRACT=G5MX6
 ROUND_STR=รอบ 232/232 เวลา 22:00 (เข้า 22:02)
 DTE=0.14
@@ -10,7 +14,11 @@ COT_BIAS=NEUTRAL
 COT_MM_IDX=-1
 COT_PROD_IDX=-1
 OPEN_SPOT=3656.60
+<<<<<<< Updated upstream
 SPOT_NOW=3643.75
+=======
+SPOT_NOW=3645.16
+>>>>>>> Stashed changes
 PUT_WALL=3597.50
 CALL_WALL=3672.50
 MAX_PAIN=3617.50
