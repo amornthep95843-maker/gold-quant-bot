@@ -1,69 +1,81 @@
 {
   "trading_day": "2026-11-30",
+<<<<<<< Updated upstream
   "updated_th": "2026-11-30 14:05",
+=======
+  "updated_th": "2026-11-30 14:07",
+>>>>>>> Stashed changes
   "contract": "G5MX6",
   "round_str": "รอบ 178/178 เวลา 14:00 (เข้า 14:01)",
   "dte": 0.48,
   "dte_lock": false,
+<<<<<<< Updated upstream
   "open_spot": 3656.6,
   "spot_now": 3658.91,
   "put_wall": 3597.5,
   "call_wall": 3697.5,
   "max_pain": 3622.5,
+=======
+  "open_spot": 3681.6,
+  "spot_now": 3658.16,
+  "put_wall": 3622.5,
+  "call_wall": 3722.5,
+  "max_pain": 3647.5,
+>>>>>>> Stashed changes
   "zones": [
     {
       "id": "BUY_1SD",
       "side": "BUY",
-      "entry": 3616.26,
-      "tp1": 3624.26,
-      "tp2": 3628.26,
-      "sl_normal": 3608.26,
-      "sl_rec1": 3603.76,
-      "rec1_tp": 3591.26,
+      "entry": 3641.26,
+      "tp1": 3649.26,
+      "tp2": 3653.26,
+      "sl_normal": 3633.26,
+      "sl_rec1": 3628.76,
+      "rec1_tp": 3616.26,
       "status": "FRESH"
     },
     {
       "id": "BUY_2SD",
       "side": "BUY",
-      "entry": 3575.92,
-      "tp1": 3590.92,
-      "tp2": 3600.92,
-      "sl_normal": 3567.92,
-      "sl_rec1": 3563.42,
-      "rec1_tp": 3550.92,
+      "entry": 3600.92,
+      "tp1": 3615.92,
+      "tp2": 3625.92,
+      "sl_normal": 3592.92,
+      "sl_rec1": 3588.42,
+      "rec1_tp": 3575.92,
       "status": "FRESH"
     },
     {
       "id": "SELL_1SD",
       "side": "SELL",
-      "entry": 3696.94,
-      "tp1": 3688.94,
-      "tp2": 3684.94,
-      "sl_normal": 3704.94,
-      "sl_rec1": 3709.44,
-      "rec1_tp": 3721.94,
-      "status": "PASSED"
+      "entry": 3721.94,
+      "tp1": 3713.94,
+      "tp2": 3709.94,
+      "sl_normal": 3729.94,
+      "sl_rec1": 3734.44,
+      "rec1_tp": 3746.94,
+      "status": "FRESH"
     },
     {
       "id": "SELL_2SD",
       "side": "SELL",
-      "entry": 3737.28,
-      "tp1": 3722.28,
-      "tp2": 3712.28,
-      "sl_normal": 3745.28,
-      "sl_rec1": 3749.78,
-      "rec1_tp": 3762.28,
+      "entry": 3762.28,
+      "tp1": 3747.28,
+      "tp2": 3737.28,
+      "sl_normal": 3770.28,
+      "sl_rec1": 3774.78,
+      "rec1_tp": 3787.28,
       "status": "FRESH"
     },
     {
       "id": "PUT_WALL",
       "side": "BUY",
-      "entry": 3597.5,
-      "tp1": 3607.5,
-      "tp2": 3622.5,
-      "sl_normal": 3589.5,
-      "sl_rec1": 3585.0,
-      "rec1_tp": 3572.5,
+      "entry": 3622.5,
+      "tp1": 3632.5,
+      "tp2": 3647.5,
+      "sl_normal": 3614.5,
+      "sl_rec1": 3610.0,
+      "rec1_tp": 3597.5,
       "status": "FRESH"
     }
   ]
