@@ -52,6 +52,13 @@ import requests
 import urllib3.util.connection as urllib3_cn
 
 # บังคับใช้ IPv4 (AF_INET) เท่านั้น เพื่อป้องกัน [Errno 101] Network is unreachable บน GitHub Actions
+def is_post_expiry_overnight_pause(dt: Optional[datetime] = None) -> bool:
+    """ช่วงพักหลังปิดซีรีส์ 01:30 น. จนถึง 05:59 น. (เวลาไทย) — ล็อก DTE_LOCK=1 ให้ EA งดวาง Pending และรอเริ่มใหม่ตอน 06:00 น. เพื่อ Fix กรอบวิจัย"""
+    cur = dt or now_th()
+    mins = cur.hour * 60 + cur.minute
+    return (90 <= mins < 390)  # 01:30 (90) ถึง 06:29 (389) รอเว็บ Hizeiris ล็อกราคาเปิดเช้า 06:28 น.
+
+
 def _allowed_gai_family():
     return socket.AF_INET
 
@@ -5302,11 +5309,13 @@ def build_clean_section_messages(
         magnet_notes.append(f"📏 เป้ากำแพง/Max Pain ห่างเกิน `$30` (Max Pain ห่าง `{d_mp:.1f}` จุด) -> ใช้กฎ Fixed TP `@ +$25` (ไม่ถือลุ้นไกลเกิน `$50`)")
     magnet_line = " | ".join(magnet_notes)
 
-    dte_lock_banner = (
-        "🚨 *[ป้ายแดง DTE < 0.04 — 30–60 นาทีสุดท้ายก่อนปิดตลาด]: งดดักสวน Mean Reversion ทุกด่าน!* (วิจัย Adams et al., 2025: ตลาดไหลทางเดียว)\n"
-        if snap.dte < 0.04
-        else ""
-    )
+    overnight_pause = is_post_expiry_overnight_pause()
+    if snap.dte < 0.04:
+        dte_lock_banner = "🚨 *[ป้ายแดง DTE < 0.04 — 30–60 นาทีสุดท้ายก่อนปิดตลาด]: ยกเลิก Pending ทั้งหมดบน MT5 แล้ว!* (วิจัย Adams et al., 2025) — จะเริ่มวางด่านใหม่ตอน `06:30 น.` (หลังล็อกราคาเปิดเช้า)\n"
+    elif overnight_pause:
+        dte_lock_banner = "🌙 *[พักวาง Pending หลังปิดซีรีส์ 01:30–06:30 น.]: ล็อก MT5 ยกเลิก Pending ชั่วคราว* — รอเริ่มตั้งด่านรอบเช้าใหม่ตอน `06:30 น.` เพื่อ Fix ตามกรอบวิจัย\n"
+    else:
+        dte_lock_banner = ""
     sess_hi = float(ft.get("_session_high", spot))
     sess_lo = float(ft.get("_session_low", spot))
 
@@ -5387,7 +5396,9 @@ def build_clean_section_messages(
     vol_exp_warn = (f"{r_sig['gamma_phase']}\n" if r_sig['gamma_phase'] else "") + (f"{r_sig['vanna_trigger']}\n" if r_sig['vanna_trigger'] else "")
 
     if snap.dte < 0.04:
-        action_now = "🚨 *งดดักสวน Mean Reversion ทุกด่าน!* (อยู่ในช่วง 30–60 นาทีสุดท้าย DTE < 0.04 ตามวิจัย Adams et al., 2025)"
+        action_now = "🚨 *ยกเลิก Pending ทุกด่านบน MT5 แล้ว!* (ช่วง DTE < 0.04 ตามวิจัย Adams et al., 2025) — รอเริ่มวางด่านใหม่ตอน `06:30 น.`"
+    elif overnight_pause:
+        action_now = "🌙 *พักวาง Pending หลังปิดซีรีส์ (`01:30–06:30 น.`)* — ล็อก MT5 ไว้แล้ว รอเริ่มตั้งด่านรอบเช้าใหม่ตอน `06:30 น.` เพื่อ Fix กรอบวิจัย"
     elif dist_b <= 6.0:
         action_now = f"🟢 *เตรียมเข้า BUY ทันที* ที่ด่านสดใหม่ `{best_buy['short_title']}` (`{best_buy['entry_spot']}`) เมื่อแท่งเทียนหยุดไหลและเส้น IV เริ่มหักหัวลง"
     elif dist_s <= 6.0:
@@ -5730,7 +5741,8 @@ def write_mt5_signal_files(
     ws = exact_calc["walls_spot"]
     zones = exact_calc["six_zone_plans"]
     tactical = exact_calc["tactical_tickets"]
-    dte_lock = 1 if snap.dte < 0.04 else 0
+    overnight_pause = is_post_expiry_overnight_pause()
+    dte_lock = 1 if (snap.dte < 0.04 or overnight_pause) else 0
 
     def _find_wall_ticket(side_tickets: List[Dict], kw: str) -> Optional[Dict]:
         for t in side_tickets:
