@@ -1,6 +1,10 @@
 {
   "trading_day": "2026-12-01",
+<<<<<<< Updated upstream
   "updated_th": "2026-12-02 05:04",
+=======
+  "updated_th": "2026-12-02 05:08",
+>>>>>>> Stashed changes
   "contract": "G1WZ6",
   "round_str": "รอบ 81/81 เวลา 04:45 (เข้า 04:47)",
   "dte": 0.86,
