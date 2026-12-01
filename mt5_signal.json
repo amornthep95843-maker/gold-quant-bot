@@ -1,23 +1,15 @@
 {
   "trading_day": "2026-12-01",
-<<<<<<< Updated upstream
-  "updated_th": "2026-12-01 07:04",
-=======
-  "updated_th": "2026-12-01 07:06",
->>>>>>> Stashed changes
+  "updated_th": "2026-12-01 07:34",
   "contract": "G1TZ6",
-  "round_str": "รอบ 85/85 เวลา 07:00 (เข้า 07:02)",
-  "dte": 0.77,
+  "round_str": "รอบ 87/87 เวลา 07:30 (เข้า 07:32)",
+  "dte": 0.75,
   "dte_lock": false,
   "open_spot": 3625.5,
-<<<<<<< Updated upstream
-  "spot_now": 3619.14,
-=======
-  "spot_now": 3615.07,
->>>>>>> Stashed changes
+  "spot_now": 3612.84,
   "put_wall": 3527.5,
   "call_wall": 3672.5,
-  "max_pain": 3592.5,
+  "max_pain": 3582.5,
   "zones": [
     {
       "id": "BUY_1SD",
