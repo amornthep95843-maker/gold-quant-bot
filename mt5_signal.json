@@ -1,5 +1,6 @@
 {
   "trading_day": "2026-12-01",
+<<<<<<< Updated upstream
   "updated_th": "2026-12-02 02:05",
   "contract": "G1WZ6",
   "round_str": "รอบ 70/70 เวลา 02:00 (เข้า 02:02)",
@@ -10,10 +11,23 @@
   "put_wall": 3575.0,
   "call_wall": 3750.0,
   "max_pain": 3625.0,
+=======
+  "updated_th": "2026-12-02 02:27",
+  "contract": "G1WZ6",
+  "round_str": "รอบ 71/71 เวลา 02:15 (เข้า 02:17)",
+  "dte": 0.97,
+  "dte_lock": true,
+  "open_spot": 3659.4,
+  "spot_now": 3612.59,
+  "put_wall": 3550.0,
+  "call_wall": 3725.0,
+  "max_pain": 3600.0,
+>>>>>>> Stashed changes
   "zones": [
     {
       "id": "BUY_1SD",
       "side": "BUY",
+<<<<<<< Updated upstream
       "entry": 3631.2,
       "tp1": 3639.2,
       "tp2": 3643.2,
@@ -21,49 +35,94 @@
       "sl_rec1": 3618.7,
       "rec1_tp": 3606.2,
       "status": "PASSED"
+=======
+      "entry": 3606.2,
+      "tp1": 3614.2,
+      "tp2": 3618.2,
+      "sl_normal": 3598.2,
+      "sl_rec1": 3593.7,
+      "rec1_tp": 3581.2,
+      "status": "FRESH"
+>>>>>>> Stashed changes
     },
     {
       "id": "BUY_2SD",
       "side": "BUY",
+<<<<<<< Updated upstream
       "entry": 3578.01,
       "tp1": 3593.01,
       "tp2": 3603.01,
       "sl_normal": 3570.01,
       "sl_rec1": 3565.51,
       "rec1_tp": 3553.01,
+=======
+      "entry": 3553.01,
+      "tp1": 3568.01,
+      "tp2": 3578.01,
+      "sl_normal": 3545.01,
+      "sl_rec1": 3540.51,
+      "rec1_tp": 3528.01,
+>>>>>>> Stashed changes
       "status": "FRESH"
     },
     {
       "id": "SELL_1SD",
       "side": "SELL",
+<<<<<<< Updated upstream
       "entry": 3737.6,
       "tp1": 3729.6,
       "tp2": 3725.6,
       "sl_normal": 3745.6,
       "sl_rec1": 3750.1,
       "rec1_tp": 3762.6,
+=======
+      "entry": 3712.6,
+      "tp1": 3704.6,
+      "tp2": 3700.6,
+      "sl_normal": 3720.6,
+      "sl_rec1": 3725.1,
+      "rec1_tp": 3737.6,
+>>>>>>> Stashed changes
       "status": "FRESH"
     },
     {
       "id": "SELL_2SD",
       "side": "SELL",
+<<<<<<< Updated upstream
       "entry": 3790.79,
       "tp1": 3775.79,
       "tp2": 3765.79,
       "sl_normal": 3798.79,
       "sl_rec1": 3803.29,
       "rec1_tp": 3815.79,
+=======
+      "entry": 3765.79,
+      "tp1": 3750.79,
+      "tp2": 3740.79,
+      "sl_normal": 3773.79,
+      "sl_rec1": 3778.29,
+      "rec1_tp": 3790.79,
+>>>>>>> Stashed changes
       "status": "FRESH"
     },
     {
       "id": "CALL_WALL",
       "side": "SELL",
+<<<<<<< Updated upstream
       "entry": 3750.0,
       "tp1": 3740.0,
       "tp2": 3725.0,
       "sl_normal": 3758.0,
       "sl_rec1": 3762.5,
       "rec1_tp": 3775.0,
+=======
+      "entry": 3725.0,
+      "tp1": 3715.0,
+      "tp2": 3700.0,
+      "sl_normal": 3733.0,
+      "sl_rec1": 3737.5,
+      "rec1_tp": 3750.0,
+>>>>>>> Stashed changes
       "status": "FRESH"
     }
   ]
