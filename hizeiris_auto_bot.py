@@ -4135,15 +4135,17 @@ def _evaluate_first_touch_status(
         if zside == "BUY":
             # ใช้ระยะ 8.0 จุดให้ตรงกับ SL ปกติจริง (เดิม 6.0 ทำให้ด่านที่ไม่ชน SL 8 จุดถูกตีเป็นทะลุผิดพลาด!)
             passed_now = (eff_low <= zpx - 8.0)
-            touched_now = (eff_low <= zpx + 2.5)
+            # Exact Touch 0.00: ต้องลงถึงราคาจริงเท่านั้น ห้ามชิงตัด TOUCHED ก่อนราคาถึง Pending!
+            touched_now = (eff_low <= zpx)
             live_passed = (spot <= zpx - 8.0)
-            live_touched = (spot <= zpx + 2.5)
+            live_touched = (spot <= zpx)
             extreme_px = eff_low
         else:
             passed_now = (eff_high >= zpx + 8.0)
-            touched_now = (eff_high >= zpx - 2.5)
+            # Exact Touch 0.00: ต้องขึ้นถึงราคาจริงเท่านั้น ห้ามชิงตัด TOUCHED ก่อนราคาถึง Pending!
+            touched_now = (eff_high >= zpx)
             live_passed = (spot >= zpx + 8.0)
-            live_touched = (spot >= zpx - 2.5)
+            live_touched = (spot >= zpx)
             extreme_px = eff_high
 
         existing = touched_map.get(zkey)

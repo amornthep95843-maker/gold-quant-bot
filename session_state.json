@@ -1,8 +1,8 @@
 {
   "trading_day": "2026-12-01",
   "contract_name": "G1TZ6",
-  "timestamp": "2026-12-01 20:34",
-  "round_str": "รอบ 149/149 เวลา 20:30 (เข้า 20:32)",
+  "timestamp": "2026-12-01 20:47",
+  "round_str": "รอบ 152/152 เวลา 20:45 (เข้า 20:46)",
   "daily_open_fut": 3653.0,
   "daily_open_spot": 3628.0,
   "open_iv": 29.82,
@@ -14,25 +14,19 @@
   "sell_2sd": 3730.0,
   "buy_3sd": 3475.01,
   "sell_3sd": 3780.99,
-  "futures_price": 3676.24,
-  "spot_price": 3651.24,
+  "futures_price": 3673.13,
+  "spot_price": 3648.13,
   "diff": 25.0,
-  "atm_iv": 37.08,
-  "vol_settle_atm": 33.13,
-  "intraday_c": 1075,
-  "intraday_p": 1015,
+  "atm_iv": 37.8,
+  "vol_settle_atm": 33.6,
+  "intraday_c": 1104,
+  "intraday_p": 1082,
   "put_wall": 3600.0,
   "call_wall": 3700.0,
-  "max_pain": 3660.0,
+  "max_pain": 3655.0,
   "session_high": 3677.56,
   "session_low": 3587.39,
   "touched_zones": {
-    "SELL_1SD": {
-      "status": "TOUCHED",
-      "time": "ช่วงก่อนหน้าของวัน",
-      "price": "3,677.56",
-      "zone_px": "3,679.00"
-    },
     "CALL_WALL": {
       "status": "TOUCHED",
       "time": "ช่วงก่อนหน้าของวัน",
@@ -42,26 +36,16 @@
   },
   "eod_scorecard_sent_contract": "",
   "signal_ledger": {
-    "wins": 0,
+    "wins": 1,
     "losses": 0,
-    "open": [
-      {
-        "day": "2026-12-01",
-        "contract": "G1TZ6",
-        "zone_id": "SELL_1SD",
-        "side": "SELL",
-        "entry": 3679.0,
-        "tp1": 3671.0,
-        "sl": 3687.0
-      }
-    ],
-    "summary_str": "กำลังเก็บสถิติจริง (รอผล `1` สัญญาณ)"
+    "open": [],
+    "summary_str": "`100.0%` (`1/1` | รอผล `0`)"
   },
   "macro_cot_oi": {
     "has_oi_all": true,
-    "today_call_chg": "",
-    "today_put_chg": "",
-    "oi_zone_str": "",
+    "today_call_chg": "+453",
+    "today_put_chg": "+443",
+    "oi_zone_str": "3635–3675",
     "next_contract": "G1WZ6",
     "next_max_pain": "3625 (-0.7 SD)",
     "monthly_contract": "OGF7",
@@ -82,7 +66,7 @@
     "swap_index": null,
     "cot_bias": "ยังไม่มีข้อมูล COT",
     "cot_bias_code": "NEUTRAL",
-    "summary_oi_line": "ถัดไป `G1WZ6` MP `3625 (-0.7 SD)` | ภาพเดือน `OGF7` MP `3845 (+0.6 SD)` (กำแพง `3500/3800`)",
+    "summary_oi_line": "เปลี่ยน OI วันนี้ `C +453 / P +443` | โซน `3635–3675` | ถัดไป `G1WZ6` MP `3625 (-0.7 SD)` | ภาพเดือน `OGF7` MP `3845 (+0.6 SD)` (กำแพง `3500/3800`)",
     "summary_cot_line": "รอซิงก์ข้อมูล COT รายสัปดาห์"
   },
   "cot_chart_sent_date": "",
@@ -104,6 +88,26 @@
       "intra_pc": 0.94,
       "oi_c": 1049,
       "oi_p": 932,
+      "put_wall": 3600.0,
+      "call_wall": 3700.0
+    },
+    {
+      "time": "20:47",
+      "round_str": "รอบ 152/152 เวลา 20:45 (เข้า 20:46)",
+      "dte": 0.2,
+      "live_1sd": 32.5,
+      "skew_bias": "PUT_SKEW",
+      "fut": 3673.13,
+      "spot": 3648.13,
+      "delta_from_open": "+20.13",
+      "z_sd": "+0.39SD",
+      "atm_iv": 37.8,
+      "vol_chg": 4.2,
+      "intra_c": 1104,
+      "intra_p": 1082,
+      "intra_pc": 0.98,
+      "oi_c": 1052,
+      "oi_p": 1008,
       "put_wall": 3600.0,
       "call_wall": 3700.0
     }
