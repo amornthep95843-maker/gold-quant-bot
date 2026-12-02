@@ -1,15 +1,15 @@
 {
   "trading_day": "2026-12-02",
-  "updated_th": "2026-12-02 23:12",
+  "updated_th": "2026-12-02 23:37",
   "contract": "G1WZ6",
-  "round_str": "รอบ 158/158 เวลา 23:05 (เข้า 23:07)",
-  "dte": 0.1,
+  "round_str": "รอบ 163/163 เวลา 23:30 (เข้า 23:34)",
+  "dte": 0.08,
   "dte_lock": false,
   "open_spot": 3608.0,
-  "spot_now": 3648.86,
-  "put_wall": 3600.0,
+  "spot_now": 3642.68,
+  "put_wall": 3550.0,
   "call_wall": 3620.0,
-  "max_pain": 3620.0,
+  "max_pain": 3625.0,
   "zones": [
     {
       "id": "BUY_1SD",
@@ -58,13 +58,13 @@
     {
       "id": "PUT_WALL",
       "side": "BUY",
-      "entry": 3600.0,
-      "tp1": 3610.0,
-      "tp2": 3625.0,
-      "sl_normal": 3592.0,
-      "sl_rec1": 3587.5,
-      "rec1_tp": 3575.0,
-      "status": "PASSED"
+      "entry": 3550.0,
+      "tp1": 3560.0,
+      "tp2": 3575.0,
+      "sl_normal": 3542.0,
+      "sl_rec1": 3537.5,
+      "rec1_tp": 3525.0,
+      "status": "FRESH"
     }
   ]
 }
