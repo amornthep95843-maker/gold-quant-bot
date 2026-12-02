@@ -1,15 +1,27 @@
 {
   "trading_day": "2026-12-02",
+<<<<<<< Updated upstream
   "updated_th": "2026-12-03 02:08",
+=======
+  "updated_th": "2026-12-03 02:10",
+>>>>>>> Stashed changes
   "contract": "G1RZ6",
   "round_str": "รอบ 30/30",
   "dte": 0.98,
   "dte_lock": true,
+<<<<<<< Updated upstream
   "open_spot": 3661.2,
   "spot_now": 3660.2,
   "put_wall": 3585.0,
   "call_wall": 3725.0,
   "max_pain": 3725.0,
+=======
+  "open_spot": 3636.2,
+  "spot_now": 3660.0,
+  "put_wall": 3560.0,
+  "call_wall": 3700.0,
+  "max_pain": 3700.0,
+>>>>>>> Stashed changes
   "zones": [
     {
       "id": "BUY_1SD",
