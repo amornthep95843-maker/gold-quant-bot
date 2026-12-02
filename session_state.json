@@ -1,7 +1,11 @@
 {
   "trading_day": "2026-12-02",
   "contract_name": "G1RZ6",
+<<<<<<< Updated upstream
   "timestamp": "2026-12-03 05:04",
+=======
+  "timestamp": "2026-12-03 05:06",
+>>>>>>> Stashed changes
   "round_str": "รอบ 41/41",
   "daily_open_fut": 3661.2,
   "daily_open_spot": 3636.2,
@@ -165,7 +169,11 @@
       "call_wall": 3725.0
     },
     {
+<<<<<<< Updated upstream
       "time": "05:04",
+=======
+      "time": "05:06",
+>>>>>>> Stashed changes
       "round_str": "รอบ 41/41",
       "dte": 0.86,
       "live_1sd": 48.8,

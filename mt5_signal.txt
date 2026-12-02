@@ -1,5 +1,9 @@
 TRADING_DAY=2026-12-02
+<<<<<<< Updated upstream
 UPDATED_TH=2026-12-03 05:04
+=======
+UPDATED_TH=2026-12-03 05:06
+>>>>>>> Stashed changes
 CONTRACT=G1RZ6
 ROUND_STR=รอบ 41/41
 DTE=0.86

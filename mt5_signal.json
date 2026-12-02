@@ -1,6 +1,10 @@
 {
   "trading_day": "2026-12-02",
+<<<<<<< Updated upstream
   "updated_th": "2026-12-03 05:04",
+=======
+  "updated_th": "2026-12-03 05:06",
+>>>>>>> Stashed changes
   "contract": "G1RZ6",
   "round_str": "รอบ 41/41",
   "dte": 0.86,
