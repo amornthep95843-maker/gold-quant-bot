@@ -1,8 +1,8 @@
 {
   "trading_day": "2026-12-03",
   "contract_name": "G1RZ6",
-  "timestamp": "2026-12-04 00:04",
-  "round_str": "รอบ 150/150 เวลา 00:00 (เข้า 00:01)",
+  "timestamp": "2026-12-04 00:34",
+  "round_str": "รอบ 156/156 เวลา 00:30 (เข้า 00:31)",
   "daily_open_fut": 3687.1,
   "daily_open_spot": 3662.1,
   "open_iv": 27.29,
@@ -14,14 +14,14 @@
   "sell_2sd": 3756.31,
   "buy_3sd": 3520.78,
   "sell_3sd": 3803.42,
-  "futures_price": 3765.09,
-  "spot_price": 3740.09,
+  "futures_price": 3770.58,
+  "spot_price": 3745.58,
   "diff": 25.0,
-  "atm_iv": 27.58,
-  "vol_settle_atm": 32.21,
-  "intraday_c": 2506,
-  "intraday_p": 1201,
-  "put_wall": 3760.0,
+  "atm_iv": 22.37,
+  "vol_settle_atm": 32.13,
+  "intraday_c": 2162,
+  "intraday_p": 1107,
+  "put_wall": 3725.0,
   "call_wall": 3750.0,
   "max_pain": 3750.0,
   "session_high": 3778.11,
@@ -31,7 +31,7 @@
       "status": "PASSED",
       "time": "ช่วงก่อนหน้าของวัน",
       "price": "3,637.82",
-      "zone_px": "3,735.00"
+      "zone_px": "3,700.00"
     },
     "SELL_1SD": {
       "status": "PASSED",
@@ -367,6 +367,26 @@
       "oi_c": 655,
       "oi_p": 254,
       "put_wall": 3760.0,
+      "call_wall": 3750.0
+    },
+    {
+      "time": "00:34",
+      "round_str": "รอบ 156/156 เวลา 00:30 (เข้า 00:31)",
+      "dte": 0.04,
+      "live_1sd": 9.9,
+      "skew_bias": "PUT_SKEW",
+      "fut": 3770.58,
+      "spot": 3745.58,
+      "delta_from_open": "+83.48",
+      "z_sd": "+1.77SD",
+      "atm_iv": 22.37,
+      "vol_chg": -9.76,
+      "intra_c": 2162,
+      "intra_p": 1107,
+      "intra_pc": 0.51,
+      "oi_c": 446,
+      "oi_p": 103,
+      "put_wall": 3725.0,
       "call_wall": 3750.0
     }
   ]
