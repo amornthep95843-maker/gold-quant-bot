@@ -1,5 +1,6 @@
 {
   "trading_day": "2026-12-03",
+<<<<<<< Updated upstream
   "updated_th": "2026-12-03 20:22",
   "contract": "G1RZ6",
   "round_str": "รอบ 105/105",
@@ -7,6 +8,15 @@
   "dte_lock": false,
   "open_spot": 3662.1,
   "spot_now": 3761.07,
+=======
+  "updated_th": "2026-12-03 20:24",
+  "contract": "G1RZ6",
+  "round_str": "รอบ 106/106",
+  "dte": 0.21,
+  "dte_lock": false,
+  "open_spot": 3662.1,
+  "spot_now": 3764.33,
+>>>>>>> Stashed changes
   "put_wall": 3650.0,
   "call_wall": 3700.0,
   "max_pain": 3700.0,
