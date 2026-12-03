@@ -1,12 +1,12 @@
 {
   "trading_day": "2026-12-03",
-  "updated_th": "2026-12-03 17:07",
+  "updated_th": "2026-12-03 17:38",
   "contract": "G1RZ6",
-  "round_str": "รอบ 84/84",
-  "dte": 0.35,
+  "round_str": "รอบ 86/86",
+  "dte": 0.33,
   "dte_lock": false,
   "open_spot": 3662.1,
-  "spot_now": 3715.87,
+  "spot_now": 3722.51,
   "put_wall": 3650.0,
   "call_wall": 3700.0,
   "max_pain": 3695.0,
@@ -42,7 +42,7 @@
       "sl_normal": 3717.21,
       "sl_rec1": 3721.71,
       "rec1_tp": 3734.21,
-      "status": "TOUCHED"
+      "status": "PASSED"
     },
     {
       "id": "SELL_2SD",
