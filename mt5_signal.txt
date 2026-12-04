@@ -1,5 +1,9 @@
 TRADING_DAY=2026-12-04
+<<<<<<< Updated upstream
 UPDATED_TH=2026-12-04 11:04
+=======
+UPDATED_TH=2026-12-04 11:06
+>>>>>>> Stashed changes
 CONTRACT=OG1Z6
 ROUND_STR=รอบ 100/100 เวลา 11:00 (เข้า 11:01)
 DTE=0.60
@@ -10,7 +14,11 @@ COT_BIAS=NEUTRAL
 COT_MM_IDX=-1
 COT_PROD_IDX=-1
 OPEN_SPOT=3734.10
+<<<<<<< Updated upstream
 SPOT_NOW=3689.65
+=======
+SPOT_NOW=3690.57
+>>>>>>> Stashed changes
 PUT_WALL=3700.00
 CALL_WALL=3775.00
 MAX_PAIN=3650.00
