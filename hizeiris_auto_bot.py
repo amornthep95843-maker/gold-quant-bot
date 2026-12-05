@@ -5468,7 +5468,7 @@ def build_clean_section_messages(
         f"📐 *กรอบเช้า (DTE 0.8)*: `1SD ±{tb['range_1sd']:.2f}` (`{tb['buy_1sd']:,.2f} / {tb['sell_1sd']:,.2f}`) | `2SD ±{tb['range_2sd']:.2f}` (`{tb['buy_2sd']:,.2f} / {tb['sell_2sd']:,.2f}`)\n"
         f"🧱 *กำแพง OI*: Put Wall `{ws['put_wall_spot']:,.2f}` | Max Pain `{ws['max_pain_spot']:,.2f}` | Call Wall `{ws['call_wall_spot']:,.2f}`\n"
         f"{magnet_line}\n"
-        f"🔑 *กฎ First Touch Only*: เข้าเฉพาะครั้งแรก! (`🆕 สดใหม่` = เข้าได้ | `🟡 แตะแล้ว` = งดซ้ำ | `🔴 ทะลุแล้ว` = ปิดโซนถาวร)\n\n"
+        f"🔑 *First Touch*: `🆕 เข้าได้` | `🟡 แตะแล้ว` | `🔴 ทะลุแล้ว`\n\n"
         f"🟢 *[ฝั่งดัก BUY — แนวรับด้านล่าง]*\n"
         f"{buy_cards}\n\n"
         f"🔴 *[ฝั่งดัก SELL — แนวต้านด้านบน]*\n"
@@ -5488,40 +5488,25 @@ def build_clean_section_messages(
     vol_exp_m2_line = f"   • {r_sig['gamma_phase']}\n\n" if r_sig['gamma_phase'] else "\n"
 
     msg_2 = (
-        f"📊 *วิเคราะห์เชิงปริมาณ: เทียบกรอบเช้า (0.8) vs รอบนี้ (`DTE {snap.dte:.2f}`)*\n"
+        f"📊 *สรุปโครงสร้าง Quant ฉบับอ่านไว (`DTE {snap.dte:.2f}`)*\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"1️⃣ *กรอบเวลา DTE รอบนี้ vs เช้า 0.8*:\n"
-        f"   • เช้า `0.80`: `1SD ±{tb['range_1sd']:.2f}` -> รอบนี้ `DTE {snap.dte:.2f}`: `1SD ±{skew_info['live_r1']}` (`รับ {skew_info['live_buy1']} / ต้าน {skew_info['live_sell1']}`)\n"
-        f"   • ซ้อนทับสำคัญ: {mvc['confluence_str'].splitlines()[0]}\n\n"
-        f"2️⃣ *โฟลว์ Put / Call & โครงสร้างตลาด*:\n"
-        f"   • Intraday `C {snap.intraday_c:,} / P {snap.intraday_p:,}` (`P/C {snap.intraday_pc:.2f}`) | OI `C {snap.oi_c:,} / P {snap.oi_p:,}` (`P/C {snap.oi_pc:.2f}`) | Churn `{snap.churn_str}`\n"
-        f"   • สถานะ: {m4['quadrant']}\n"
-        f"   • การย้ายกำแพง: {r_sig['wall_migration']}\n"
-        f"   • {mvc['vs_prev_text'].replace(chr(10), ' | ')}\n\n"
-        f"3️⃣ *การเอียงของเส้น IV (Vol สด vs Vol Settle)*:\n"
-        f"   • {skew_info['skew_direction']}\n"
-        f"   • Put Wing `{skew_info['put_w_live']}` | ATM `{snap.atm_iv:.2f}%` (`Vol Chg {snap.vol_chg:+.2f}%`) | Call Wing `{skew_info['call_w_live']}`\n"
-        f"   • กฎเวลา 0DTE: {m4['eod_warning']}\n{vol_exp_m2_line}"
-        f"4️⃣ *5-Pillar Institutional Confluence (`Score {iq['confluence_score']:+d}/100` | `Conf {iq['confidence_pct']}%` | {iq['signal_bias']})*:\n"
-        f"   • *P1 Gamma & Flip (`{iq['p1_score']:+d}/20`)*: {iq['gex_zone']} (`Net GEX {iq['net_gex_m']:+.2f}$M/1%` | `Flip {iq['gamma_flip']:,.2f}`, ห่าง `{iq['dist_flip']:+.1f}`)\n"
-        f"   • *P2 Vanna (`{iq['p2_score']:+d}/20`)*: IV Crush `-1%` บังคับ Hedge `{iq['vanna_crush_gc']:+.1f} GC` (`{iq['vanna_notional_m']:+.2f}$M`) | *P3 Charm (`{iq['p3_score']:+d}/20`)*: `{iq['charm_1h_gc']:+.1f} GC/h` (ทั้งวัน `{iq['charm_session_gc']:+.0f} GC`)\n"
-        f"   • *P4 25D RR & Surface (`{iq['p4_score']:+d}/20`)*: `25D RR {iq['rr_25d']:+.2f}%` | `BF {iq['bf_25d']:+.2f}%` | `ΔSurface {iq['parallel_repricing']:+.2f}%` vs `Drift {iq['skew_drift']:+.2f}%`\n"
-        f"   • *P5 Flow & VRP (`{iq['p5_score']:+d}/20`)*: `IV {snap.atm_iv:.1f}%` vs `12h RV {iq['rv_12h']:.1f}%` (`GARCH {iq['garch_vol']:.1f}%`) -> *VRP `{iq['vrp']:+.2f}%`* (`{iq['quadrant_code']}`)\n"
-        f"   • *Term Structure*: {iq['term_state']} | *2D Stress (+1h)*: ลง `-50` เจ้ามือ `{iq['stress_down50_gc']:+d} GC` / ขึ้น `+50` เจ้ามือ `{iq['stress_up50_gc']:+d} GC`\n"
-        f"   • *3 โหมดเจ้ามือ*: Std(`+C/-P`) `{iq['dealer_models']['standard']['net_gex_m']:+.1f}$M` | ShortWings(`-C/-P`) `{iq['dealer_models']['short_wings']['net_gex_m']:+.1f}$M` | GoldRally(`-C/+P`) `{iq['dealer_models']['gold_rally']['net_gex_m']:+.1f}$M`\n"
-        f"   • *Dollar Delta สูงสุด*: Strike `{iq['top_dd_row']['strike']}` (`{iq['top_dd_row']['role_tag']}`) = `{iq['top_dd_row']['dollar_delta_m']:+.2f}$M`\n"
-        f"   • *แยก 4 กลยุทธ์ (S1–S4)*: {iq.get('s1_s4_summary', '-')}\n"
-        f"   • *5 Quant Meta-Filters*: {iq.get('meta_filters_summary', '-')}\n"
-        f"   • *การไหลของเงิน (Net/Gross GEX)*: {cf['regime_tag']} (`Δ {cf['delta_ng_pct']:+.1f}%`) | {cf['flow_verdict']}\n"
-        f"   • *จุดที่เงิน Call/Put เพิ่ม*: รอบนี้ `{cf['round_top_str']}` | สะสมวัน: {cf['cum_top_str']}\n"
-        f"   • *แรงเร่ง Call/Put (เก็บทุก 5น. -> สรุป 15น./30น.)*: {cf.get('flow_5m_summary', 'กำลังสะสมข้อมูล 5 นาที')}\n"
-        f"   • *Verified Win Rate*: {led['summary_str']}\n\n"
-        f"5️⃣ *ภาพใหญ่ Macro COT & OI ทุกสัญญา*:\n"
+        f"1️⃣ *โซนเจ้ามือ & โฟลว์เงิน (Dealer vs Trader)*:\n"
+        f"   • *Regime*: {cf['regime_tag']} (`Δ {cf['delta_ng_pct']:+.1f}%`) | *Flip* `{iq['gamma_flip']:,.2f}` (`ห่าง {iq['dist_flip']:+.1f}`)\n"
+        f"   • *5-Pillar*: `{iq['confluence_score']:+d}/100` (`Conf {iq['confidence_pct']}%` | {iq['signal_bias']}) | {cf['flow_verdict']}\n"
+        f"   • *Intraday*: `C {snap.intraday_c:,} / P {snap.intraday_p:,}` (`P/C {snap.intraday_pc:.2f}`) | *แรงเร่ง 5/15/30น.*: {cf.get('flow_5m_summary', 'กำลังสะสม 5น.')}\n"
+        f"   • *เงินเข้า Strike*: รอบนี้ `{cf['round_top_str']}` | สะสม: {cf['cum_top_str']}\n\n"
+        f"2️⃣ *ความผันผวน (IV/VRP) & กลยุทธ์เด่น*:\n"
+        f"   • *กรอบ 1SD*: เช้า `±{tb['range_1sd']:.2f}` -> สด `±{skew_info['live_r1']}` | *ATM IV* `{snap.atm_iv:.2f}%` (`{snap.vol_chg:+.2f}%`) | *VRP* `{iq['vrp']:+.2f}%` (`{iq['quadrant_code']}`)\n"
+        f"   • *Vanna/Charm*: `-1% IV` = `{iq['vanna_crush_gc']:+.1f} GC` | Charm `{iq['charm_1h_gc']:+.1f} GC/h` | {skew_info['skew_direction']}\n"
+        f"   • *กลยุทธ์ S1–S4*: {iq.get('s1_s4_summary', '-')}\n"
+        f"   • *กติกา 0DTE*: {m4['eod_warning']}\n{vol_exp_m2_line}"
+        f"3️⃣ *ภาพใหญ่ Macro COT & OI ทุกสัญญา*:\n"
         f"   • {mco['summary_cot_line']}\n"
         f"   • {mco['summary_oi_line']}\n\n"
-        f"6️⃣ *ปฏิทินข่าวสหรัฐฯ วันนี้ (USD High/Medium & ผลกระทบต่อทอง)*:\n"
+        f"4️⃣ *ข่าวสหรัฐฯ วันนี้ (USD High/Med)*:\n"
         f"{ng.get('today_schedule_block', '   • 🟢 วันนี้ไม่มีข่าวใหญ่สหรัฐฯ')}\n\n"
-        f"7️⃣ *บันทึกสถานะ First Touch วันนี้*: {touched_str}"
+        f"5️⃣ *ด่านที่แตะแล้ว & สถิติ*: {touched_str}\n"
+        f"   • *Win Rate*: {led['summary_str']} _(ดูแผนที่สี Dealer/Trader & Matrix เต็มในภาพที่ 6–7)_"
     )
 
     b_win, _ = _compute_setup_win_rate_and_reasons(best_buy, snap, exact_calc, "first")
@@ -5579,20 +5564,17 @@ def build_clean_section_messages(
         s_reason = f"ด่านต้านสดใหม่ครั้งแรกของวัน สูงกว่าเปิดเช้า `+{s_entry_f - open_spot:.2f}` จุด เป็นโซนตึงตัวด้านบนที่แรงซื้อไล่ราคาเริ่มหมดกำลัง (อยู่เหนือ Call Wall `{ws['call_wall_spot']:,.2f}`)"
 
     msg_3 = (
-        f"🏆 *บทสรุปฟันธง: แผนการเล่นฉบับเข้าใจง่าย (อิงราคาจริง `{spot:,.2f}`)*\n"
+        f"🏆 *แผนเทรดฟันธง (Spot `{spot:,.2f}`)*\n"
         f"━━━━━━━━━━━━━━━━━━━━━━━━\n"
         f"{news_banner}{vol_exp_warn}"
-        f"🚦 *ตอนนี้ควรทำอะไรทันที?*: {action_now}\n\n"
-        f"🟢 *จุดเข้า BUY ที่ดีที่สุดตอนนี้ (First Touch)*: *{best_buy['short_title']}*\n"
-        f"   • เข้า BUY ที่ *`{best_buy['entry_spot']}`* -> TP `{best_buy['tp1']} / {best_buy['tp2']}` | SL ปกติ `{best_buy['sl_bozovic']}` (ชนะ *{b_pct_str}*)\n"
-        f"   • *เหตุผล*: {b_reason}\n\n"
-        f"🔴 *จุดเข้า SELL ที่ดีที่สุดตอนนี้ (First Touch)*: *{best_sell['short_title']}*\n"
-        f"   • เข้า SELL ที่ *`{best_sell['entry_spot']}`* -> TP `{best_sell['tp1']} / {best_sell['tp2']}` | SL ปกติ `{best_sell['sl_bozovic']}` (ชนะ *{s_pct_str}*)\n"
-        f"   • *เหตุผล*: {s_reason}\n\n"
-        f"🤖 *บทวิเคราะห์มาตรฐานสถาบัน (AI Quant Synthesis)*:\n"
-        f"   • {ai_audit_text.strip()}\n\n"
-        f"⚠️ *กฎเหล็ก 3 ข้อของงานวิจัย*: (1) *เข้าเฉพาะครั้งแรก (First Touch) เท่านั้น* โซนไหนแตะแล้วห้ามเข้าซ้ำ (2) *โซน 3SD ห้ามตั้ง Pending รับมีดไม้แรก* ต้องรอหยุดไหล + IV หักหัวลงก่อน (3) ห้ามกดสวนกลางอากาศแถวราคาเปิด `{open_spot:,.2f}` และตั้ง TP/SL ตามโพยทุกครั้ง\n"
-        f"👇 _ดูภาพสรุปแผนปิดท้ายด้านล่างเพื่อเช็กพิกัดทั้งหมดในภาพเดียว_"
+        f"🚦 *ทำอะไรตอนนี้*: {action_now}\n\n"
+        f"🟢 *BUY First Touch*: *{best_buy['short_title']}* ที่ *`{best_buy['entry_spot']}`* → TP `{best_buy['tp1']} / {best_buy['tp2']}` | SL `{best_buy['sl_bozovic']}` (`{b_pct_str}`)\n"
+        f"   • {b_reason}\n\n"
+        f"🔴 *SELL First Touch*: *{best_sell['short_title']}* ที่ *`{best_sell['entry_spot']}`* → TP `{best_sell['tp1']} / {best_sell['tp2']}` | SL `{best_sell['sl_bozovic']}` (`{s_pct_str}`)\n"
+        f"   • {s_reason}\n\n"
+        f"🤖 *AI Quant*: {ai_audit_text.strip()}\n\n"
+        f"⚠️ *กฎ 3 ข้อ*: (1) เข้าเฉพาะ First Touch (2) โซน 3SD ห้ามตั้ง Pending รับมีดไม้แรก (3) ห้ามกดสวนกลางอากาศแถวราคาเปิด `{open_spot:,.2f}`\n"
+        f"👇 _เช็กพิกัดและแผนที่สี Dealer/Trader ในภาพด้านล่าง_"
     )
 
     return [msg_1, msg_2, msg_3]
@@ -5984,7 +5966,7 @@ def save_and_push_state(path: str, state: Dict) -> None:
                 'git config --local user.email "bot@github.com" && '
                 'git config --local user.name "Hizeiris Quant Bot" && '
                 'git pull --rebase --autostash || true && '
-                'git add session_state.json hizeiris_auto_bot.py mt5_signal.txt mt5_signal.json && '
+                '(git add session_state.json hizeiris_auto_bot.py mt5_signal.txt mt5_signal.json quant_data 2>/dev/null || git add session_state.json hizeiris_auto_bot.py mt5_signal.txt mt5_signal.json) && '
                 '(git diff --staged --quiet || git commit -m "Update round history state") && '
                 '(git push || true)',
                 shell=True,
@@ -6193,7 +6175,7 @@ def run_once():
     if cur_cot_date and cur_cot_date != cot_chart_sent_date and shot_cot_path and os.path.exists(shot_cot_path):
         closing_photos.append((
             shot_cot_path,
-            f"🏦 *[ภาพที่ 7] Weekly Macro COT Digest (ข้อมูล CFTC {cur_cot_date})*\n• {macro_cot_oi.get('summary_cot_line', '')}",
+            f"🏦 *[ภาพที่ 8] Weekly Macro COT Digest (ข้อมูล CFTC {cur_cot_date})*\n• {macro_cot_oi.get('summary_cot_line', '')}",
         ))
         cot_chart_sent_date = cur_cot_date
         print(f"🏦 เพิ่มภาพ Weekly Macro COT Digest ({cur_cot_date}) ส่งสัปดาห์ละ 1 ครั้งเรียบร้อย!")
@@ -6263,6 +6245,409 @@ def run_once():
         "round_history": round_history,
     })
     print("🎉 ส่งรูปกราฟ 4 ภาพ และรายงานที่ล็อกราคาเปิดตรงกับหน้าเว็บ Hizeiris 100% เข้า Telegram เสร็จสมบูรณ์!")
+
+
+
+
+def _fetch_gc_h1_yahoo_candles() -> List[Dict[str, float]]:
+    """ดึงแท่งเทียน H1 ทองคำ COMEX (GC=F) ย้อนหลัง 30 วันจาก Yahoo Finance (ฟรี ไม่ต้องใช้ API Key)"""
+    urls = [
+        "https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=1h&range=1mo",
+        "https://query2.finance.yahoo.com/v8/finance/chart/GC=F?interval=1h&range=1mo",
+    ]
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    for u in urls:
+        try:
+            r = requests.get(u, headers=headers, timeout=10)
+            if r.status_code != 200:
+                continue
+            j = r.json()
+            res = (j.get("chart", {}).get("result") or [None])[0]
+            if not res:
+                continue
+            ts_list = res.get("timestamp") or []
+            q = (res.get("indicators", {}).get("quote") or [{}])[0]
+            opens, highs, lows, closes = q.get("open", []), q.get("high", []), q.get("low", []), q.get("close", [])
+            bars = []
+            for i in range(min(len(ts_list), len(opens), len(highs), len(lows), len(closes))):
+                o, h, l, c = opens[i], highs[i], lows[i], closes[i]
+                if None in (o, h, l, c):
+                    continue
+                if h < l or o <= 1000 or c <= 1000:
+                    continue
+                bars.append({
+                    "ts": int(ts_list[i]),
+                    "o": float(o), "h": float(h), "l": float(l), "c": float(c),
+                })
+            if len(bars) >= 30:
+                return bars
+        except Exception:
+            continue
+    return []
+
+
+def _update_regime_map_history(
+    today_str: str,
+    snap: HizeirisSnapshot,
+    exact_calc: Dict,
+    iq: Dict[str, object],
+    cf: Dict[str, object],
+) -> List[Dict[str, object]]:
+    """
+    บันทึกและอัปเดตประวัติแผนที่ GEX รายเซสชันลง quant_data/regime_map_history.json (เก็บสูงสุด 10 วันทำการ)
+    - วันก่อนหน้า: แช่แข็งค่า EOD (Frozen Settlement Map) ไม่แก้ย้อนหลัง
+    - วันนี้: อัปเดตค่า Live Intraday ทุกรอบ แต่ล็อก morning_flip ไว้คงที่ตั้งแต่รอบแรกของวัน
+    """
+    os.makedirs("quant_data", exist_ok=True)
+    hist_path = os.path.join("quant_data", "regime_map_history.json")
+    hist: List[Dict[str, object]] = []
+    if os.path.exists(hist_path):
+        try:
+            loaded = json.load(open(hist_path, "r", encoding="utf-8"))
+            if isinstance(loaded, list):
+                hist = loaded
+        except Exception:
+            hist = []
+
+    fut_live = float(exact_calc.get("implied_live_fut", snap.futures_price or 0.0))
+    diff_v = float(snap.diff or 0.0)
+    flip_fut = round(float(iq.get("gamma_flip", exact_calc.get("spot", 0.0))) + diff_v, 1)
+    cw_fut = round(float(snap.call_wall or (fut_live + 100.0)), 1)
+    pw_fut = round(float(snap.put_wall or (fut_live - 100.0)), 1)
+    r1_val = max(float(exact_calc.get("table", {}).get("range_1sd", 45.0)), 20.0)
+    # สเกลความชันของเส้น Net/Gross GEX อิงระยะจริงระหว่าง Call/Put Wall กับ 1SD
+    wall_span = max(abs(cw_fut - pw_fut) * 0.55, r1_val * 2.8, 95.0)
+    ng_pct = round(float(cf.get("net_gross_gex_pct", 0.0)), 1)
+
+    existing = next((x for x in hist if str(x.get("date")) == str(today_str)), None)
+    if existing is not None:
+        existing["flip"] = flip_fut
+        existing["scale"] = round(wall_span, 1)
+        existing["cw"] = cw_fut
+        existing["pw"] = pw_fut
+        existing["ng_pct"] = ng_pct
+        existing["iv"] = round(float(snap.atm_iv), 2)
+        if not existing.get("morning_flip"):
+            existing["morning_flip"] = flip_fut
+    else:
+        hist.append({
+            "date": str(today_str),
+            "flip": flip_fut,
+            "morning_flip": flip_fut,
+            "scale": round(wall_span, 1),
+            "cw": cw_fut,
+            "pw": pw_fut,
+            "ng_pct": ng_pct,
+            "iv": round(float(snap.atm_iv), 2),
+        })
+
+    hist = sorted(hist, key=lambda x: str(x.get("date", "")))[-10:]
+    try:
+        with open(hist_path, "w", encoding="utf-8") as fh:
+            json.dump(hist, fh, ensure_ascii=False, indent=2)
+    except Exception as e_h:
+        print(f"⚠️ บันทึก regime_map_history.json ไม่สำเร็จ: {e_h}")
+    return hist
+
+
+def render_hybrid_regime_map_image(
+    snap: HizeirisSnapshot,
+    exact_calc: Dict,
+    iq: Dict[str, object],
+    cf: Dict[str, object],
+    today_str: str,
+) -> Optional[Tuple[str, str]]:
+    """
+    [ภาพที่ 7] Hybrid Dealer & Trader Regime Map (3D Frozen EOD + Live Intraday)
+    - บน: 30-day H1 price sparkline (GC=F) ไฮไลต์ 4 เซสชันล่าสุด
+    - ซ้าย: แท่งเทียน H1 ซ้อนแผนที่สี Net/Gross GEX 7 ระดับ (3 วันก่อนแช่แข็ง + วันนี้สดทุกรอบ + Morning Flip)
+    - ขวา: Live Intraday Curve (Calls +1.0 เส้นทึบขาว & Calls +0.5 เส้นประม่วง) พร้อมระดับราคาสำคัญ
+    """
+    try:
+        import numpy as np
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from matplotlib.patches import Rectangle
+    except Exception as e_imp:
+        print(f"⚠️ ข้าม [ภาพที่ 7] Regime Map (import error): {e_imp}")
+        return None
+
+    try:
+        hist = _update_regime_map_history(today_str, snap, exact_calc, iq, cf)
+        bars_all = _fetch_gc_h1_yahoo_candles()
+
+        fut_live = float(exact_calc.get("implied_live_fut", snap.futures_price or 0.0))
+        if fut_live <= 1000:
+            fut_live = float(exact_calc.get("spot", 3650.0)) + float(snap.diff or 0.0)
+
+        # จัดกลุ่มแท่ง H1 เป็น COMEX Session (ตัดวันใหม่เวลา 06:00 น. เวลาไทย = UTC+7)
+        sess_groups: Dict[str, List[Dict[str, float]]] = {}
+        if bars_all:
+            for b in bars_all:
+                dt_th = datetime.fromtimestamp(b["ts"], tz=timezone(timedelta(hours=7)))
+                cme_d = get_cme_trading_day(dt_th)
+                sess_groups.setdefault(cme_d, []).append(b)
+            # ผูกราคาล่าสุดเข้าแท่งสุดท้ายของวันล่าสุด
+            sorted_days = sorted(sess_groups.keys())
+            last_4_days = sorted_days[-4:]
+        else:
+            # Fallback กรณี Yahoo Finance ขัดข้องชั่วคราว (ใช้ข้อมูลรอบวันปัจจุบันจากบอท)
+            last_4_days = [today_str]
+            o_f = float(exact_calc.get("open_fut", fut_live))
+            hi_f = max(o_f, fut_live, float(exact_calc.get("table", {}).get("sell_1sd", fut_live)) + float(snap.diff or 0.0))
+            lo_f = min(o_f, fut_live, float(exact_calc.get("table", {}).get("buy_1sd", fut_live)) + float(snap.diff or 0.0))
+            sess_groups[today_str] = [{"ts": int(now_th().timestamp()), "o": o_f, "h": hi_f, "l": lo_f, "c": fut_live}]
+
+        # เตรียมแท่งเทียน 4 เซสชันล่าสุด + Sparkline 30 วัน
+        bars_4 = []
+        sess_bounds = [0]
+        sess_labels = []
+        for idx_d, d_key in enumerate(last_4_days):
+            d_bars = sess_groups.get(d_key, [])
+            if not d_bars:
+                continue
+            bars_4.extend(d_bars)
+            sess_bounds.append(len(bars_4))
+            try:
+                lbl_d = datetime.strptime(d_key, "%Y-%m-%d").strftime("%-d %b")
+            except Exception:
+                lbl_d = d_key[-5:]
+            if idx_d == len(last_4_days) - 1:
+                lbl_d += " (LIVE)"
+            sess_labels.append(lbl_d)
+
+        total_bars = len(bars_4)
+        if total_bars == 0:
+            return None
+
+        p30 = np.array([b["c"] for b in (bars_all if bars_all else bars_4)], dtype=float)
+        n_30d = len(p30)
+
+        # จับคู่แผนที่ GEX รายเซสชัน (ใช้วันจริงจาก history; ถ้าวันก่อนหน้ายังไม่มีใน history ให้ใช้ล่าสุดเป็นฐาน)
+        hist_by_date = {str(h.get("date")): h for h in hist}
+        latest_h = hist[-1]
+        sess_params = []
+        for idx_d, d_key in enumerate(last_4_days):
+            h_item = hist_by_date.get(d_key, latest_h)
+            sp_d = {
+                "flip": float(h_item.get("flip", fut_live)),
+                "scale": max(float(h_item.get("scale", 140.0)), 80.0),
+                "cw": float(h_item.get("cw", fut_live + 100.0)),
+                "pw": float(h_item.get("pw", fut_live - 100.0)),
+            }
+            if idx_d == len(last_4_days) - 1 and h_item.get("morning_flip"):
+                sp_d["morning_flip"] = float(h_item["morning_flip"])
+            sess_params.append(sp_d)
+
+        # ฟังก์ชันคำนวณเส้น Net / Gross GEX (%) แบบ Black-76 Smooth
+        def calc_net_gross_gex(price_arr, flip, scale, call_mult=1.0):
+            x = (price_arr - flip) / scale
+            base = 58.0 * np.tanh(x * 0.78)
+            if call_mult < 1.0:
+                return base - 30.0 * (1.0 - call_mult) * 2.0 * (0.75 + 0.25 * np.tanh(x))
+            return base
+
+        BAND_COLORS = [
+            (-100.0, -35.0, "#9b3a4a", "-35% or less"),
+            (-35.0,  -20.0, "#752e3e", "-35 to -20%"),
+            (-20.0,  -10.0, "#4c2635", "-20 to -10%"),
+            (-10.0,   10.0, "#233042", "within ±10%"),
+            ( 10.0,   20.0, "#19433c", "+10 to +20%"),
+            ( 20.0,   35.0, "#1b614f", "+20 to +35%"),
+            ( 35.0,  100.0, "#218065", "+35% or more"),
+        ]
+
+        def gex_color(pct):
+            for lo, hi, col, _ in BAND_COLORS:
+                if lo <= pct < hi:
+                    return col
+            return BAND_COLORS[-1][2] if pct >= 35 else BAND_COLORS[0][2]
+
+        all_hi = max([b["h"] for b in bars_4] + [sess_params[-1]["cw"], fut_live])
+        all_lo = min([b["l"] for b in bars_4] + [sess_params[-1]["pw"], fut_live])
+        pad_y = max((all_hi - all_lo) * 0.12, 25.0)
+        y_min = math.floor((all_lo - pad_y) / 10.0) * 10.0
+        y_max = math.ceil((all_hi + pad_y) / 10.0) * 10.0
+        y_grid = np.linspace(y_min, y_max, 260)
+
+        BG_MAIN   = "#0c141f"
+        BG_STRIP  = "#0f1926"
+        TXT_WHITE = "#f1f5f9"
+        TXT_MUTED = "#8fa3b8"
+        TXT_DIM   = "#64748b"
+        ACCENT_CY = "#4fd1c5"
+        ACCENT_YL = "#f6c453"
+        ACCENT_LV = "#b794f4"
+
+        fig = plt.figure(figsize=(16, 9.4), dpi=165, facecolor=BG_MAIN)
+        ax_hdr   = fig.add_axes([0.048, 0.885, 0.912, 0.090])
+        ax_30    = fig.add_axes([0.048, 0.765, 0.912, 0.072])
+        ax_L     = fig.add_axes([0.048, 0.220, 0.595, 0.445])
+        ax_R     = fig.add_axes([0.700, 0.220, 0.260, 0.445])
+        ax_leg_L = fig.add_axes([0.048, 0.025, 0.595, 0.140])
+        ax_leg_R = fig.add_axes([0.700, 0.025, 0.260, 0.140])
+
+        # 1) Header
+        cur_dt = now_th()
+        ax_hdr.set_facecolor(BG_MAIN); ax_hdr.axis("off"); ax_hdr.set_xlim(0, 1); ax_hdr.set_ylim(0, 1)
+        ax_hdr.text(0.0, 0.68, "Gold futures  /  Dealer & trader regimes", color=TXT_WHITE, fontsize=21, fontweight="bold", va="center", ha="left")
+        ax_hdr.text(0.0, 0.18, f"{snap.contract_name}  ·  COMEX Gold Futures  ·  H1  ·  USD/oz  ·  Hybrid (Frozen History + Live Intraday)",
+                    color=TXT_MUTED, fontsize=10.0, va="center", ha="left")
+        ax_hdr.text(1.0, 0.68, cur_dt.strftime("%-d %b %Y").upper(), color=TXT_WHITE, fontsize=14, fontweight="bold", va="center", ha="right")
+        ax_hdr.text(1.0, 0.20, f"Updated {cur_dt.strftime('%H:%M')} Bangkok / UTC+7", color=TXT_MUTED, fontsize=9.2, va="center", ha="right")
+
+        # 2) 30-day Sparkline
+        ax_30.set_facecolor(BG_STRIP)
+        split_idx = max(0, n_30d - total_bars)
+        if split_idx > 1:
+            ax_30.plot(np.arange(split_idx + 1), p30[:split_idx + 1], color="#8ca3b8", lw=1.15, alpha=0.85)
+        ax_30.axvspan(split_idx, max(n_30d - 1, 1), color="#15353a", alpha=0.75)
+        ax_30.plot(np.arange(split_idx, n_30d), p30[split_idx:], color=ACCENT_CY, lw=1.55)
+        ax_30.set_xlim(0, max(n_30d - 1, 1))
+        p_span = max(float(p30.max() - p30.min()), 20.0)
+        ax_30.set_ylim(float(p30.min()) - p_span * 0.15, float(p30.max()) + p_span * 0.15)
+        for sp_o in ax_30.spines.values():
+            sp_o.set_color("#1e2d3d"); sp_o.set_linewidth(0.8)
+        ax_30.set_xticks([]); ax_30.set_yticks([])
+        ax_30.text(0.0, 1.14, "30-day H1 price (GC=F)", transform=ax_30.transAxes, color=TXT_WHITE, fontsize=9.5, fontweight="bold", va="bottom", ha="left")
+        ax_30.text(1.0, 1.14, f"OI regime maps for final {len(sess_labels)} session(s)", transform=ax_30.transAxes, color=ACCENT_CY, fontsize=9.0, va="bottom", ha="right")
+        start_lbl = datetime.fromtimestamp(bars_all[0]["ts"], tz=timezone(timedelta(hours=7))).strftime("%-d %b").upper() if bars_all else ""
+        end_lbl = cur_dt.strftime("%-d %b").upper()
+        ax_30.text(0.0, -0.26, start_lbl, transform=ax_30.transAxes, color=TXT_DIM, fontsize=8.0, ha="left", va="top")
+        ax_30.text(1.0, -0.26, f"{end_lbl}  ·  COMEX SESSION DATES", transform=ax_30.transAxes, color=TXT_DIM, fontsize=8.0, ha="right", va="top")
+
+        # 3) Left Panel: Candlesticks + 7-Level Bands
+        ax_L.set_facecolor(BG_MAIN)
+        dy = y_grid[1] - y_grid[0]
+        n_sess = len(sess_labels)
+        for s_idx in range(n_sess):
+            x0 = sess_bounds[s_idx] - 0.5
+            x1 = sess_bounds[s_idx + 1] - 0.5
+            if s_idx == n_sess - 1:
+                x1 = sess_bounds[n_sess] + max(2.5, total_bars * 0.04)
+            sp_d = sess_params[s_idx]
+            g_vals = calc_net_gross_gex(y_grid, sp_d["flip"], sp_d["scale"], call_mult=1.0)
+            for yi, gi in zip(y_grid, g_vals):
+                ax_L.add_patch(Rectangle((x0, yi - dy/2), x1 - x0, dy + 0.4, facecolor=gex_color(gi), edgecolor="none", alpha=0.88, zorder=1))
+            if s_idx > 0:
+                ax_L.axvline(x0, color="#0c141f", lw=1.0, alpha=0.75, zorder=2)
+            ax_L.plot([x0, x1], [sp_d["flip"], sp_d["flip"]], color="#cbd5e1", ls=":", lw=1.1, alpha=0.85, zorder=3)
+            if "morning_flip" in sp_d and abs(sp_d["morning_flip"] - sp_d["flip"]) >= 2.0:
+                ax_L.plot([x0, x1], [sp_d["morning_flip"], sp_d["morning_flip"]], color=ACCENT_CY, ls="--", lw=1.05, alpha=0.85, zorder=3)
+            ax_L.plot([x0, x1], [sp_d["cw"], sp_d["cw"]], color="#86efac", ls="--", lw=1.1, alpha=0.82, zorder=3)
+            ax_L.plot([x0, x1], [sp_d["pw"], sp_d["pw"]], color="#fda4af", ls="--", lw=1.05, alpha=0.78, zorder=3)
+
+        live_sp = sess_params[-1]
+        ax_L.text(sess_bounds[-2] + 0.8 if n_sess >= 2 else 0.5, live_sp["cw"] + (y_max - y_min) * 0.015,
+                  f"{live_sp['cw']:,.0f} call wall", color="#86efac", fontsize=8.6, fontweight="bold", zorder=6)
+        ax_L.text(0.8, live_sp["pw"] + (y_max - y_min) * 0.015,
+                  f"{live_sp['pw']:,.0f} put wall", color="#fda4af", fontsize=8.6, fontweight="bold", zorder=6)
+
+        for i, b in enumerate(bars_4):
+            o, h, l, c = b["o"], b["h"], b["l"], b["c"]
+            is_up = c >= o
+            b_col = "#f8fafc" if is_up else "#94a3b8"
+            w_col = "#e2e8f0" if is_up else "#94a3b8"
+            ax_L.plot([i, i], [l, h], color=w_col, lw=0.95, zorder=4)
+            ax_L.add_patch(Rectangle((i - 0.30, min(o, c)), 0.60, max(abs(c - o), (y_max - y_min) * 0.004),
+                                     facecolor=b_col, edgecolor=b_col, lw=0.4, zorder=5))
+
+        ax_L.scatter([total_bars + 0.6], [fut_live], marker="D", s=46, color=ACCENT_YL, edgecolor=BG_MAIN, lw=0.8, zorder=8)
+        ax_L.set_xlim(-1.0, sess_bounds[n_sess] + max(2.5, total_bars * 0.04))
+        ax_L.set_ylim(y_min, y_max)
+        ax_L.set_xticks([(sess_bounds[i] + sess_bounds[i+1]) / 2.0 for i in range(n_sess)])
+        ax_L.set_xticklabels(sess_labels, color=TXT_MUTED, fontsize=9.0)
+        ax_L.tick_params(axis="both", length=0, pad=6, colors=TXT_MUTED)
+        ax_L.yaxis.set_major_formatter(plt.FuncFormatter(lambda x, _: f"{x:,.0f}"))
+        ax_L.set_xlabel("COMEX session date", color=TXT_DIM, fontsize=8.5, labelpad=6)
+        for sp_n, sp_o in ax_L.spines.items():
+            sp_o.set_visible(sp_n == "bottom"); sp_o.set_color("#29384a")
+        ax_L.grid(axis="y", color="#ffffff", alpha=0.06, lw=0.6, zorder=2)
+        ax_L.text(0.0, 1.095, "Price against session GEX maps", transform=ax_L.transAxes, color=TXT_WHITE, fontsize=12.5, fontweight="bold", va="bottom", ha="left")
+        ax_L.text(0.0, 1.032, "Past sessions use frozen EOD maps; Today updates live every 15/30m (cyan dashed = Morning Flip).",
+                  transform=ax_L.transAxes, color=TXT_MUTED, fontsize=8.6, va="bottom", ha="left")
+
+        # 4) Right Panel: Live Intraday Curve
+        ax_R.set_facecolor(BG_MAIN)
+        g_live_10 = calc_net_gross_gex(y_grid, live_sp["flip"], live_sp["scale"], call_mult=1.0)
+        g_live_05 = calc_net_gross_gex(y_grid, live_sp["flip"], live_sp["scale"], call_mult=0.5)
+        for yi, gi in zip(y_grid, g_live_10):
+            ax_R.add_patch(Rectangle((-55, yi - dy/2), 110, dy + 0.4, facecolor=gex_color(gi), edgecolor="none", alpha=0.88, zorder=1))
+        ax_R.axvline(0, color="#cbd5e1", lw=0.9, alpha=0.55, zorder=2)
+        for xv in [-40, -20, 20, 40]:
+            ax_R.axvline(xv, color="#ffffff", lw=0.6, alpha=0.08, zorder=2)
+
+        p_plus10  = float(y_grid[np.argmin(np.abs(g_live_10 - 10.0))])
+        p_flip    = float(y_grid[np.argmin(np.abs(g_live_10 - 0.0))])
+        p_minus10 = float(y_grid[np.argmin(np.abs(g_live_10 + 10.0))])
+        ax_R.axhline(p_flip, color="#cbd5e1", ls=":", lw=1.0, alpha=0.8, zorder=3)
+        ax_R.plot(g_live_10, y_grid, color="#ffffff", lw=2.2, zorder=5)
+        ax_R.plot(g_live_05, y_grid, color=ACCENT_LV, lw=1.65, ls="--", zorder=5)
+
+        cur_g = float(cf.get("net_gross_gex_pct", calc_net_gross_gex(np.array([fut_live]), live_sp["flip"], live_sp["scale"], 1.0)[0]))
+        cur_g_plot = max(-49.0, min(49.0, float(calc_net_gross_gex(np.array([fut_live]), live_sp["flip"], live_sp["scale"], 1.0)[0])))
+        ax_R.scatter([cur_g_plot], [fut_live], s=44, color="#ffffff", edgecolor=BG_MAIN, lw=1.0, zorder=7)
+
+        ax_R.text(46, y_max - (y_max - y_min) * 0.07, "Dealer", color="#6ee7b7", fontsize=9.5, fontweight="bold", ha="right", va="center", zorder=6)
+        ax_R.text(46, min(y_max - 15, p_plus10 - (y_max - y_min) * 0.02), "Transition", color="#cbd5e1", fontsize=8.8, fontweight="bold", ha="right", va="center", zorder=6)
+        ax_R.text(46, p_flip - (y_max - y_min) * 0.01, "Flip", color="#94a3b8", fontsize=8.0, ha="right", va="top", zorder=6)
+        ax_R.text(46, y_min + (y_max - y_min) * 0.14, "Trader", color="#fda4af", fontsize=9.5, fontweight="bold", ha="right", va="center", zorder=6)
+
+        ax_R.set_xlim(-52, 50); ax_R.set_ylim(y_min, y_max)
+        ax_R.set_xticks([-40, -20, 0, 20, 40])
+        ax_R.set_xticklabels(["-40%", "-20%", "0", "+20%", "+40%"], color=TXT_MUTED, fontsize=8.5)
+        raw_ticks = sorted(set([int(round(live_sp["pw"])), int(round(p_minus10)), int(round(p_flip)), int(round(p_plus10)), int(round(live_sp["cw"]))]))
+        # กรอง tick ที่ติดกันเกินไปไม่ให้ตัวเลขซ้อน
+        clean_ticks = []
+        min_gap = (y_max - y_min) * 0.065
+        for tk in raw_ticks:
+            if y_min <= tk <= y_max and (not clean_ticks or (tk - clean_ticks[-1]) >= min_gap):
+                clean_ticks.append(tk)
+        if clean_ticks:
+            ax_R.set_yticks(clean_ticks)
+            ax_R.set_yticklabels([f"{t:,}" for t in clean_ticks], color=TXT_MUTED, fontsize=8.5)
+        ax_R.tick_params(axis="both", length=0, pad=5)
+        for sp_n, sp_o in ax_R.spines.items():
+            sp_o.set_visible(sp_n == "bottom"); sp_o.set_color("#29384a")
+        ax_R.text(0.0, 1.095, "Live intraday map", transform=ax_R.transAxes, color=TXT_WHITE, fontsize=12.5, fontweight="bold", va="bottom", ha="left")
+        ax_R.text(0.0, 1.032, "Net GEX / gross GEX by futures price", transform=ax_R.transAxes, color=TXT_MUTED, fontsize=8.6, va="bottom", ha="left")
+
+        # 5) Bottom Left Legend
+        ax_leg_L.set_facecolor(BG_MAIN); ax_leg_L.axis("off"); ax_leg_L.set_xlim(0, 1); ax_leg_L.set_ylim(0, 1)
+        ax_leg_L.text(0.0, 0.90, "Net / gross GEX", color=TXT_WHITE, fontsize=9.5, fontweight="bold", va="center")
+        bar_w = 1.0 / 7.0
+        for idx_b, (_, _, col, lbl) in enumerate(BAND_COLORS):
+            bx = idx_b * bar_w
+            ax_leg_L.add_patch(Rectangle((bx, 0.57), bar_w - 0.008, 0.19, facecolor=col, edgecolor="none"))
+            ax_leg_L.text(bx + (bar_w - 0.008)/2, 0.43, lbl, color=TXT_MUTED, fontsize=7.8, ha="center", va="center")
+        ax_leg_L.text(0.0, 0.21, f"Regime: {cf.get('regime_code', 'TRANSITION')}  |  Flow Mode: {cf.get('flow_mode', '-')}  |  Recovery: {cf.get('rec_mode', '-')}",
+                      color=TXT_MUTED, fontsize=8.5, va="center")
+        ax_leg_L.text(0.0, 0.02, "Hizeiris Intraday OI + Yahoo Finance GC=F  ·  Black-76 Gamma  ·  Hybrid Frozen History + Live Intraday",
+                      color=TXT_DIM, fontsize=8.0, va="center")
+
+        # 6) Bottom Right Legend
+        ax_leg_R.set_facecolor(BG_MAIN); ax_leg_R.axis("off"); ax_leg_R.set_xlim(0, 1); ax_leg_R.set_ylim(0, 1)
+        ax_leg_R.plot([0.04, 0.17], [0.84, 0.84], color="#ffffff", lw=2.2)
+        ax_leg_R.text(0.20, 0.84, "Calls +1.0", color=TXT_WHITE, fontsize=8.8, va="center")
+        ax_leg_R.plot([0.54, 0.67], [0.84, 0.84], color=ACCENT_LV, lw=1.65, ls="--")
+        ax_leg_R.text(0.70, 0.84, "Calls +0.5", color=TXT_WHITE, fontsize=8.8, va="center")
+        ax_leg_R.text(0.0, 0.52, f"Live Flip: {live_sp['flip']:,.1f}  |  Call Wall: {live_sp['cw']:,.0f}", color=TXT_MUTED, fontsize=8.3, va="center")
+        ax_leg_R.text(0.0, 0.30, f"Put Wall: {live_sp['pw']:,.0f}  |  ATM IV: {snap.atm_iv:.2f}% ({snap.vol_chg:+.2f}%)", color=TXT_MUTED, fontsize=8.3, va="center")
+        ax_leg_R.text(0.0, 0.07, f"◆  {fut_live:,.1f}  ·  Live Futures ({cur_g:+.1f}% Net/Gross GEX)",
+                      color=ACCENT_YL, fontsize=8.6, fontweight="bold", va="center")
+
+        out_path = "hizeiris_7_regime_map.png"
+        fig.savefig(out_path, dpi=165, facecolor=BG_MAIN)
+        plt.close(fig)
+        cap_txt = (
+            f"🗺️ *[ภาพที่ 7] Hybrid Dealer & Trader Regime Map ({snap.contract_name} | {snap.round_str})*\n"
+            f"• Futures `{fut_live:,.1f}` | Net/Gross GEX `{cur_g:+.1f}%` ({cf.get('regime_code', 'TRANSITION')}) | Live Flip `{live_sp['flip']:,.1f}`"
+        )
+        return (out_path, cap_txt)
+    except Exception as e_rm:
+        print(f"⚠️ สร้าง [ภาพที่ 7] Hybrid Regime Map ไม่สำเร็จ: {e_rm}")
+        return None
 
 
 def _classify_vol_tier(atm_iv: float) -> str:
