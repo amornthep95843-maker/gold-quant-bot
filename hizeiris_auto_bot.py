@@ -75,6 +75,7 @@ CONFIG = {
     "MAX_ROUNDS_PER_JOB": int(os.getenv("MAX_ROUNDS_PER_JOB", "6")),
     "STATE_FILE": "session_state.json",
     "GEMINI_API_KEY": os.getenv("GEMINI_API_KEY", "YOUR_GEMINI_API_KEY_HERE"),
+    "GDRIVE_WEBHOOK_URL": os.getenv("GDRIVE_WEBHOOK_URL", "").strip(),
     "TELEGRAM_BOT_TOKEN": os.getenv("TELEGRAM_BOT_TOKEN", "YOUR_BOT_TOKEN_HERE"),
     "TELEGRAM_CHAT_ID": os.getenv("TELEGRAM_CHAT_ID", "YOUR_CHAT_ID_HERE"),
     "FALLBACK_DIFF": float(os.getenv("FALLBACK_DIFF", "2.5")),
@@ -4548,6 +4549,130 @@ def _check_us_macro_news_guard(
     return result
 
 
+def parse_and_track_strike_capital_flow(
+    text_main: str,
+    snap: HizeirisSnapshot,
+    exact_calc: Dict,
+    iq: Dict[str, object],
+    prev_state: Optional[Dict],
+    today_str: str,
+) -> Dict[str, object]:
+    """
+    ระบบเก็บข้อมูลการเพิ่มของ Put/Call ราย Strike (จากตาราง 'เพิ่มมากสุดรอบนี้' บน Hizeiris)
+    สะสมข้ามรอบในวันเทรด CME เดียวกัน + วิเคราะห์ร่วมกับ Net/Gross GEX (%) และ Vol Chg
+    เพื่อตัดสินใจว่าควร 'เทรดตามกรอบวิจัย (Mean Reversion)' หรือ 'ไหลตามกระแสเงิน (Follow Flow / Profit-Taking)'
+    """
+    t_src = str(text_main or "")
+    fut_px = max(float(snap.futures_price), float(exact_calc["spot"]))
+    diff_val = float(snap.diff)
+
+    # 1) Parse 'เพิ่มมากสุดรอบนี้' table: Strike (3000-5999) +Call +Put
+    round_strikes: Dict[str, Dict[str, int]] = {}
+    m_sec = re.search(r"เพิ่มมากสุดรอบนี้(.*?)(?:$|\[VIEW|\n\n\n)", t_src, re.S)
+    sec_txt = m_sec.group(1) if m_sec else t_src
+    for m_row in re.finditer(r"\b([2-5][0-9]{3})\s+([+\-]?[0-9,]+)\s+([+\-]?[0-9,]+)\b", sec_txt):
+        st_k = m_row.group(1)
+        try:
+            c_add = int(m_row.group(2).replace(",", "").replace("+", ""))
+            p_add = int(m_row.group(3).replace(",", "").replace("+", ""))
+        except Exception:
+            continue
+        if abs(int(st_k) - fut_px) <= 450 and (c_add != 0 or p_add != 0):
+            round_strikes[st_k] = {"c": c_add, "p": p_add}
+
+    # 2) Accumulate across rounds in the same CME day & same contract
+    same_day = bool(prev_state and prev_state.get("trading_day") == today_str and prev_state.get("contract_name") == snap.contract_name)
+    cum_map: Dict[str, Dict[str, int]] = {}
+    prev_ng_pct = 0.0
+    if same_day and isinstance(prev_state.get("strike_inflow_cum"), dict):
+        for k_s, v_s in prev_state["strike_inflow_cum"].items():
+            if isinstance(v_s, dict):
+                cum_map[str(k_s)] = {"c": int(v_s.get("c", 0)), "p": int(v_s.get("p", 0))}
+        prev_ng_pct = float(prev_state.get("net_gross_gex_pct", 0.0))
+
+    for k_s, v_s in round_strikes.items():
+        if k_s not in cum_map:
+            cum_map[k_s] = {"c": 0, "p": 0}
+        cum_map[k_s]["c"] += int(v_s["c"])
+        cum_map[k_s]["p"] += int(v_s["p"])
+
+    # Top Call / Top Put accumulation strikes (convert to Spot as well)
+    top_call_k, top_call_v = None, 0
+    top_put_k, top_put_v = None, 0
+    for k_s, v_s in cum_map.items():
+        if v_s["c"] > top_call_v:
+            top_call_k, top_call_v = int(k_s), v_s["c"]
+        if v_s["p"] > top_put_v:
+            top_put_k, top_put_v = int(k_s), v_s["p"]
+
+    # Round-level top inflow text
+    if round_strikes:
+        top_r = sorted(round_strikes.items(), key=lambda x: abs(x[1]["c"]) + abs(x[1]["p"]), reverse=True)[:3]
+        round_top_str = ", ".join(f"{k} (C{v['c']:+d}/P{v['p']:+d})" for k, v in top_r)
+    else:
+        round_top_str = "รอรอบที่มีการเพิ่ม Strike เด่น"
+
+    if top_call_k or top_put_k:
+        c_part = f"Call หนาสุด Fut `{top_call_k}` (Spot `{top_call_k - diff_val:,.1f}`, สะสม `+{top_call_v}`)" if top_call_k else ""
+        p_part = f"Put หนาสุด Fut `{top_put_k}` (Spot `{top_put_k - diff_val:,.1f}`, สะสม `+{top_put_v}`)" if top_put_k else ""
+        cum_top_str = " | ".join(x for x in (c_part, p_part) if x)
+    else:
+        cum_top_str = f"อิงกำแพงหลัก Put `{int(snap.put_wall)}` / Call `{int(snap.call_wall)}`"
+
+    # 3) Normalized Net / Gross GEX (%) & Shift across rounds
+    ng_pct = float(iq.get("net_gross_gex_pct", 0.0))
+    d_ng_pct = round(ng_pct - prev_ng_pct, 1) if same_day else 0.0
+    if ng_pct > 10.0:
+        regime_tag = f"🟢 Dealer Regime (`{ng_pct:+.1f}%`, ดีลเลอร์เบรกราคา)"
+        regime_code = "DEALER"
+    elif ng_pct < -10.0:
+        regime_tag = f"🔴 Trader Regime (`{ng_pct:+.1f}%`, โมเมนตัมเร่งราคา)"
+        regime_code = "TRADER"
+    else:
+        regime_tag = f"⚫ Transition (`{ng_pct:+.1f}%`, รอบเส้น Flip)"
+        regime_code = "TRANSITION"
+
+    # 4) Decide Tactical Plan: RESEARCH MEAN REVERSION vs FOLLOW FLOW / PROFIT-TAKING + Volatility Recovery Mode
+    vrp = float(iq.get("vrp", 0.0))
+    vol_chg = float(snap.vol_chg)
+    z_abs = abs(float(exact_calc["current_sd_zone"].get("sd_ratio", 0.0)))
+
+    if snap.dte < 0.04 or z_abs >= 2.5:
+        flow_mode = "NO_FLIP_EXTREME"
+        flow_verdict = "🛑 ปลายหาง/ใกล้หมดอายุ — งดสลับหน้า `2x` รอจบรอบหรือ Absorption เท่านั้น"
+        rec_mode = "NO_FLIP"
+        rec_mult = 0.0
+    elif regime_code == "TRADER" or vol_chg >= 0.5 or vrp < -0.5:
+        flow_mode = "FOLLOW_FLOW"
+        flow_verdict = "⚡ ไหลตามกระแสเงิน (Expansion/Trader Regime) — ลดการรับมีด 1SD, เปิด Supa888 Recovery `2.0x` เต็มตัว"
+        rec_mode = "FLIP_2X"
+        rec_mult = 2.0
+    elif regime_code == "DEALER" and vol_chg <= -0.3 and vrp >= 1.5:
+        flow_mode = "RESEARCH_PINNING"
+        flow_verdict = "🛡️ เทรดตามกรอบวิจัยเต็มตัว (Dealer Pinning + IV Crush) — ดัก First Touch แม่นสูง, ลด Recovery เหลือ `1.5x` (กันโดนตบกลับ)"
+        rec_mode = "FLIP_15X"
+        rec_mult = 1.5
+    else:
+        flow_mode = "BALANCED_RESEARCH"
+        flow_verdict = "⚖️ โซนสมดุล/ทยอยทำกำไร — ยึดแผน First Touch ตามกรอบวิจัย + ใช้ Recovery `2.0x` ปกติเมื่อหลุดกรอบ"
+        rec_mode = "FLIP_2X"
+        rec_mult = 2.0
+
+    return {
+        "net_gross_gex_pct": ng_pct,
+        "delta_ng_pct": d_ng_pct,
+        "regime_tag": regime_tag,
+        "regime_code": regime_code,
+        "round_top_str": round_top_str,
+        "cum_top_str": cum_top_str,
+        "strike_inflow_cum": cum_map,
+        "flow_mode": flow_mode,
+        "flow_verdict": flow_verdict,
+        "rec_mode": rec_mode,
+        "rec_mult": rec_mult,
+    }
+
+
 def compute_institutional_quant_models(
     snap: HizeirisSnapshot,
     exact_calc: Dict,
@@ -4681,7 +4806,16 @@ def compute_institutional_quant_models(
     g_put, van_put, ch_put = _strike_gamma_vanna_charm(float(snap.put_wall))
     # Net GEX ($M per 1% Gold move) = (Call_OI * g_call - Put_OI * g_put) * 100 oz * (0.01 * S^2) / 1e6
     gex_scale = 100.0 * 0.01 * (fut_px ** 2) / 1e6
-    net_gex_m = round((snap.oi_c * g_call - snap.oi_p * g_put) * gex_scale, 2)
+    call_gex_m = (snap.oi_c * g_call) * gex_scale
+    put_gex_m = (snap.oi_p * g_put) * gex_scale
+    net_gex_m = round(call_gex_m - put_gex_m, 2)
+    gross_gex_m = abs(call_gex_m) + abs(put_gex_m)
+    if gross_gex_m >= 0.05:
+        net_gross_gex_pct = round(((call_gex_m - put_gex_m) / gross_gex_m) * 100.0, 1)
+    else:
+        # Fallback when walls are far OTM: use OI-weighted directional balance around Gamma Flip
+        tot_w = max(snap.oi_c + snap.oi_p, 1)
+        net_gross_gex_pct = round(((snap.oi_c - snap.oi_p) / float(tot_w)) * 100.0, 1)
     # ถ้า Spot สูงกว่า Flip และ net_gex_m แผ่ว ให้คงเครื่องหมายตามโครงสร้างจริง
     if spot >= gamma_flip and snap.vol_chg < 1.2 and vrp >= 0.0:
         gex_zone = "🟢 โซนเขียว (+GEX เจ้ามือเบรกราคา)"
@@ -4954,6 +5088,7 @@ def compute_institutional_quant_models(
         "term_state": term_state,
         "term_short": term_short,
         "net_gex_m": net_gex_m,
+        "net_gross_gex_pct": net_gross_gex_pct,
         "gamma_flip": gamma_flip,
         "flip_fut": flip_fut,
         "dist_flip": dist_flip,
@@ -5236,6 +5371,7 @@ def build_clean_section_messages(
     signal_ledger: Optional[Dict[str, object]] = None,
     macro_cot_oi: Optional[Dict[str, object]] = None,
     news_guard: Optional[Dict[str, object]] = None,
+    capital_flow: Optional[Dict[str, object]] = None,
 ) -> List[str]:
     """
     ฉบับกระชับ อ่านง่าย ไม่รกแชต (ลดจาก 14 ข้อความ เหลือเพียง 3 ข้อความหลักเท่านั้น!):
@@ -5257,6 +5393,7 @@ def build_clean_section_messages(
     led = signal_ledger or {"summary_str": "กำลังเก็บสถิติจริง"}
     mco = macro_cot_oi or {"summary_cot_line": "รอซิงก์ข้อมูล COT", "summary_oi_line": "รอซิงก์ตาราง OI ทุกสัญญา"}
     ng = news_guard or {"news_lock": False, "banner": "", "ai_note": ""}
+    cf = capital_flow or {"regime_tag": "⚫ Transition", "delta_ng_pct": 0.0, "round_top_str": "-", "cum_top_str": "-", "flow_verdict": "ยึดกรอบวิจัยปกติ", "rec_mode": "FLIP_2X", "rec_mult": 2.0}
     news_banner = (str(ng.get("banner", "")) + "\n") if ng.get("banner") else ""
 
     def _get_ft_badge(ticket: Dict[str, object]) -> Tuple[str, str]:
@@ -5375,6 +5512,9 @@ def build_clean_section_messages(
         f"   • *Dollar Delta สูงสุด*: Strike `{iq['top_dd_row']['strike']}` (`{iq['top_dd_row']['role_tag']}`) = `{iq['top_dd_row']['dollar_delta_m']:+.2f}$M`\n"
         f"   • *แยก 4 กลยุทธ์ (S1–S4)*: {iq.get('s1_s4_summary', '-')}\n"
         f"   • *5 Quant Meta-Filters*: {iq.get('meta_filters_summary', '-')}\n"
+        f"   • *การไหลของเงิน (Net/Gross GEX)*: {cf['regime_tag']} (`Δ {cf['delta_ng_pct']:+.1f}%`) | {cf['flow_verdict']}\n"
+        f"   • *จุดที่เงิน Call/Put เพิ่ม*: รอบนี้ `{cf['round_top_str']}` | สะสมวัน: {cf['cum_top_str']}\n"
+        f"   • *แรงเร่ง Call/Put (เก็บทุก 5น. -> สรุป 15น./30น.)*: {cf.get('flow_5m_summary', 'กำลังสะสมข้อมูล 5 นาที')}\n"
         f"   • *Verified Win Rate*: {led['summary_str']}\n\n"
         f"5️⃣ *ภาพใหญ่ Macro COT & OI ทุกสัญญา*:\n"
         f"   • {mco['summary_cot_line']}\n"
@@ -5492,14 +5632,16 @@ def synthesize_full_report_messages(
     signal_ledger: Optional[Dict[str, object]] = None,
     macro_cot_oi: Optional[Dict[str, object]] = None,
     news_guard: Optional[Dict[str, object]] = None,
+    capital_flow: Optional[Dict[str, object]] = None,
 ) -> List[str]:
     iq = inst_quant or compute_institutional_quant_models(snap, exact_calc, round_history)
     mco = macro_cot_oi or {"summary_cot_line": "รอซิงก์ COT", "summary_oi_line": "รอซิงก์ OI ทุกสัญญา", "cot_bias": "กลางกรอบ"}
     ng = news_guard or {"news_lock": False, "banner": "", "ai_note": "ไม่มีข่าวใหญ่สหรัฐฯ ใกล้เคียง"}
+    cf = capital_flow or {"regime_tag": "Transition", "cum_top_str": "-", "round_top_str": "-", "flow_verdict": "-"}
     det_verdict = _build_institutional_deterministic_verdict(snap, exact_calc, iq, first_touch_map, mco)
 
     if CONFIG["DRY_RUN"] or api_key == "YOUR_GEMINI_API_KEY_HERE" or not capture:
-        return build_clean_section_messages(snap, exact_calc, round_history, det_verdict, first_touch_map, prev_state, iq, signal_ledger, mco, ng)
+        return build_clean_section_messages(snap, exact_calc, round_history, det_verdict, first_touch_map, prev_state, iq, signal_ledger, mco, ng, cf)
 
     tb = exact_calc["sd_table_exact"]
     ws = exact_calc["walls_spot"]
@@ -5522,6 +5664,8 @@ def synthesize_full_report_messages(
         f"US Macro News Guard: {ng.get('ai_note', 'None')}\n"
         f"S1-S4 Breakdown: {iq.get('s1_s4_summary', '-')}\n"
         f"5 Quant Meta-Filters: {iq.get('meta_filters_summary', '-')}\n"
+        f"Capital Flow & Net/Gross GEX: {cf.get('regime_tag', '-')} | {cf.get('flow_verdict', '-')} | Inflow Strikes: {cf.get('cum_top_str', '-')}\n"
+        f"5m->15m/30m Call/Put Velocity: {cf.get('flow_5m_summary', '-')}\n"
         f"Walls: PutWall {ws['put_wall_spot']:.2f} | MaxPain {ws['max_pain_spot']:.2f} | CallWall {ws['call_wall_spot']:.2f}\n"
         f"1SD: {tb['buy_1sd']:.2f}/{tb['sell_1sd']:.2f} | 2SD: {tb['buy_2sd']:.2f}/{tb['sell_2sd']:.2f}"
     )
@@ -5537,7 +5681,7 @@ def synthesize_full_report_messages(
     except Exception:
         ai_audit = det_verdict
 
-    return build_clean_section_messages(snap, exact_calc, round_history, ai_audit, first_touch_map, prev_state, iq, signal_ledger, mco, ng)
+    return build_clean_section_messages(snap, exact_calc, round_history, ai_audit, first_touch_map, prev_state, iq, signal_ledger, mco, ng, cf)
 
 
 def _prepare_fast_telegram_image(path: str) -> str:
@@ -5735,6 +5879,7 @@ def write_mt5_signal_files(
     today_str: str,
     macro_cot_oi: Optional[Dict[str, object]] = None,
     news_guard: Optional[Dict[str, object]] = None,
+    capital_flow: Optional[Dict[str, object]] = None,
 ) -> None:
     """
     สร้างไฟล์สัญญาณ mt5_signal.txt และ mt5_signal.json อัปเดตขึ้น GitHub ทุกรอบ
@@ -5778,6 +5923,10 @@ def write_mt5_signal_files(
         f"COT_BIAS={(macro_cot_oi or {}).get('cot_bias_code', 'NEUTRAL')}",
         f"COT_MM_IDX={(macro_cot_oi or {}).get('mm_index', -1) if (macro_cot_oi or {}).get('mm_index') is not None else -1}",
         f"COT_PROD_IDX={(macro_cot_oi or {}).get('prod_index', -1) if (macro_cot_oi or {}).get('prod_index') is not None else -1}",
+        f"NET_GROSS_GEX_PCT={float((capital_flow or {}).get('net_gross_gex_pct', 0.0)):.1f}",
+        f"FLOW_MODE={(capital_flow or {}).get('flow_mode', 'BALANCED_RESEARCH')}",
+        f"REC_MODE={(capital_flow or {}).get('rec_mode', 'FLIP_2X')}",
+        f"REC_MULT={float((capital_flow or {}).get('rec_mult', 2.0)):.2f}",
         f"OPEN_SPOT={exact_calc['open_spot']:.2f}",
         f"SPOT_NOW={exact_calc['spot']:.2f}",
         f"PUT_WALL={ws['put_wall_spot']:.2f}",
@@ -6003,8 +6152,23 @@ def run_once():
         prev_state,
     )
     news_guard = _check_us_macro_news_guard()
+    capital_flow = parse_and_track_strike_capital_flow(
+        cap.get("text_main", "") if isinstance(cap, dict) else "",
+        snap, exact_calc, inst_quant, prev_state, today_str,
+    )
+    flow_5m_log = list(prev_state.get("flow_5m_log", []))[-47:] if (prev_state and prev_state.get("trading_day") == today_str) else []
+    flow_5m_log.append({
+        "ts": round(now_th().timestamp(), 1),
+        "hm": now_th().strftime("%H:%M"),
+        "c": snap.intraday_c,
+        "p": snap.intraday_p,
+        "fut": exact_calc["implied_live_fut"],
+        "iv": snap.atm_iv,
+    })
+    flow_5m_stats = analyze_5m_flow_windows(flow_5m_log, snap.intraday_c, snap.intraday_p, exact_calc["implied_live_fut"], snap.atm_iv)
+    capital_flow["flow_5m_summary"] = flow_5m_stats["summary_line"]
     signal_ledger = _update_verified_signal_ledger(prev_state, snap, exact_calc, first_touch_map, today_str)
-    section_messages = synthesize_full_report_messages(snap, exact_calc, cap, CONFIG["GEMINI_API_KEY"], prev_state, round_history, first_touch_map, inst_quant, signal_ledger, macro_cot_oi, news_guard)
+    section_messages = synthesize_full_report_messages(snap, exact_calc, cap, CONFIG["GEMINI_API_KEY"], prev_state, round_history, first_touch_map, inst_quant, signal_ledger, macro_cot_oi, news_guard, capital_flow)
     eod_sent_contract = str(prev_state.get("eod_scorecard_sent_contract", "")) if prev_state else ""
     now_eod = now_th()
     if now_eod.hour == 1 and 0 <= now_eod.minute <= 29 and eod_sent_contract != snap.contract_name:
@@ -6041,7 +6205,28 @@ def run_once():
             CONFIG["TELEGRAM_CHAT_ID"],
         )
 
-    write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str, macro_cot_oi, news_guard)
+    write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str, macro_cot_oi, news_guard, capital_flow)
+    _s_hi = float(first_touch_map.get("_session_high", exact_calc["spot"]))
+    _s_lo = float(first_touch_map.get("_session_low", exact_calc["spot"]))
+    _log_quant_dataset_row(
+        "Quant_Rounds_EOD",
+        ["Timestamp_TH", "CME_Day", "Contract", "Round", "DTE", "Open_Spot", "Spot_Now", "Day_High", "Day_Low", "Day_Range",
+         "Range_1SD", "ATM_IV", "Vol_Chg", "Vol_Tier", "VRP", "Quadrant", "Net_GEX_M", "Net_Gross_GEX_Pct", "Regime",
+         "Vanna_GC", "Charm_GC_h", "Score_5Pillar", "Flow_Mode", "Rec_Mode", "Top_Call_Strike", "Top_Put_Strike",
+         "COT_MM_Idx", "COT_Bias", "News_Lock", "EOD_Note"],
+        [
+            now_th().strftime("%Y-%m-%d %H:%M"), today_str, snap.contract_name, snap.round_str, round(snap.dte, 2),
+            round(exact_calc["open_spot"], 2), round(exact_calc["spot"], 2), round(_s_hi, 2), round(_s_lo, 2), round(_s_hi - _s_lo, 2),
+            round(tb["range_1sd"], 2), round(snap.atm_iv, 2), round(snap.vol_chg, 2), _classify_vol_tier(snap.atm_iv),
+            round(float(inst_quant["vrp"]), 2), inst_quant["quadrant_code"], round(float(inst_quant["net_gex_m"]), 2),
+            round(float(capital_flow["net_gross_gex_pct"]), 1), capital_flow["regime_code"],
+            round(float(inst_quant["vanna_crush_gc"]), 1), round(float(inst_quant["charm_1h_gc"]), 1),
+            int(inst_quant["confluence_score"]), capital_flow["flow_mode"], capital_flow["rec_mode"],
+            capital_flow["round_top_str"], capital_flow["cum_top_str"],
+            macro_cot_oi.get("mm_index", ""), macro_cot_oi.get("cot_bias_code", "NEUTRAL"),
+            1 if news_guard.get("news_lock") else 0, "EOD" if (now_eod.hour == 1 and now_eod.minute <= 29) else "",
+        ],
+    )
     save_and_push_state(CONFIG["STATE_FILE"], {
         "trading_day": today_str,
         "contract_name": snap.contract_name,
@@ -6072,9 +6257,214 @@ def run_once():
         "signal_ledger": signal_ledger,
         "macro_cot_oi": macro_cot_oi,
         "cot_chart_sent_date": cot_chart_sent_date,
+        "strike_inflow_cum": capital_flow.get("strike_inflow_cum", {}),
+        "net_gross_gex_pct": capital_flow.get("net_gross_gex_pct", 0.0),
+        "flow_5m_log": flow_5m_log[-48:],
         "round_history": round_history,
     })
     print("🎉 ส่งรูปกราฟ 4 ภาพ และรายงานที่ล็อกราคาเปิดตรงกับหน้าเว็บ Hizeiris 100% เข้า Telegram เสร็จสมบูรณ์!")
+
+
+def _classify_vol_tier(atm_iv: float) -> str:
+    """จำแนกระดับความผันผวน (Volatility Tier) สำหรับเก็บสถิติ 3 เดือน: ต่ำ (<20%) / กลาง (20-30%) / สูง (>30%)"""
+    if atm_iv < 20.0:
+        return "LOW (<20%)"
+    if atm_iv <= 30.0:
+        return "MID (20-30%)"
+    return "HIGH (>30%)"
+
+
+def _log_quant_dataset_row(tab_name: str, headers: List[str], row: List[object]) -> None:
+    """
+    บันทึกข้อมูลวิจัย 3 เดือน 2 ชั้นพร้อมกัน:
+    1) เก็บไฟล์ CSV รายเดือนสำรองไว้ในโฟลเดอร์ quant_data/ บน GitHub (อัปโหลดขึ้น Repo อัตโนมัติตอนจบทุก 15/30 นาที)
+    2) ส่งเข้า Google Drive / Google Sheets ผ่าน GDRIVE_WEBHOOK_URL (ถ้าตั้งค่า Secret ไว้)
+    """
+    try:
+        import csv
+        os.makedirs("quant_data", exist_ok=True)
+        ym = now_th().strftime("%Y%m")
+        csv_file = os.path.join("quant_data", f"{tab_name.lower()}_{ym}.csv")
+        file_exists = os.path.exists(csv_file) and os.path.getsize(csv_file) > 0
+        with open(csv_file, "a", encoding="utf-8", newline="") as f_csv:
+            w = csv.writer(f_csv)
+            if not file_exists:
+                w.writerow(headers)
+            w.writerow(row)
+    except Exception as e_csv:
+        print(f"⚠️ CSV backup skip ({tab_name}): {e_csv}")
+
+    hook_url = CONFIG.get("GDRIVE_WEBHOOK_URL", "")
+    if hook_url and hook_url.startswith("http") and not CONFIG.get("DRY_RUN"):
+        try:
+            r = requests.post(hook_url, json={"tab": tab_name, "row": row}, timeout=8)
+            if r.status_code == 200:
+                print(f"☁️ อัปโหลดแถวข้อมูลเข้า Google Drive ({tab_name}) สำเร็จ!")
+        except Exception as e_gd:
+            print(f"⚠️ Google Drive webhook skip ({tab_name}): {e_gd}")
+
+
+def analyze_5m_flow_windows(
+    flow_5m_log: List[Dict],
+    cur_c: int,
+    cur_p: int,
+    cur_fut: float,
+    cur_iv: float,
+    now_dt: Optional[datetime] = None,
+) -> Dict[str, object]:
+    """
+    วิเคราะห์ความเร็วและแรงเร่งของโฟลว์ Call / Put ย้อนหลัง 5 นาที, 15 นาที และ 30 นาที
+    จากข้อมูลเบื้องหลังที่บอทเก็บสะสมทุก 5 นาที (ไม่ส่งรบกวน Telegram)
+    """
+    cur_ts = (now_dt or now_th()).timestamp()
+    valid = [x for x in (flow_5m_log or []) if isinstance(x, dict) and float(x.get("ts", 0)) > 0]
+    valid.sort(key=lambda x: float(x["ts"]))
+
+    def _window_delta(win_min: int) -> Optional[Tuple[int, int, float, float]]:
+        target_ts = cur_ts - win_min * 60.0
+        # หาจุดที่ใกล้ target_ts ที่สุด (ยอมรับคลาดเคลื่อน ±4 นาที)
+        best = None
+        best_err = 999999.0
+        for row in valid:
+            r_ts = float(row["ts"])
+            if r_ts >= cur_ts - 90.0:
+                continue
+            err = abs(r_ts - target_ts)
+            if err < best_err and err <= max(win_min * 60.0 * 0.45, 240.0):
+                best = row
+                best_err = err
+        if best is None:
+            return None
+        dc = cur_c - int(best.get("c", cur_c))
+        dp = cur_p - int(best.get("p", cur_p))
+        dfut = round(cur_fut - float(best.get("fut", cur_fut)), 1)
+        div = round(cur_iv - float(best.get("iv", cur_iv)), 2)
+        return (dc, dp, dfut, div)
+
+    w5 = _window_delta(5)
+    w15 = _window_delta(15)
+    w30 = _window_delta(30)
+
+    parts = []
+    if w5 is not None:
+        parts.append(f"5น.: `C{w5[0]:+d}/P{w5[1]:+d}`")
+    if w15 is not None:
+        parts.append(f"15น.: `C{w15[0]:+d}/P{w15[1]:+d}`")
+    if w30 is not None:
+        parts.append(f"30น.: `C{w30[0]:+d}/P{w30[1]:+d}`")
+
+    # ประเมินแรงเร่ง (Acceleration / Profit-Taking) จาก 15น. vs 30น.
+    accel_tag = "⚪ กำลังสะสมข้อมูลรอบ 5 นาที"
+    ref_w = w15 or w30 or w5
+    if ref_w is not None:
+        dc, dp, dfut, div = ref_w
+        net_cp = dc - dp
+        tot_cp = abs(dc) + abs(dp)
+        if tot_cp < 15:
+            accel_tag = "⚪ โฟลว์นิ่ง/ซึม (ยังไม่เร่ง)"
+        elif net_cp >= 40 and dfut >= 0:
+            accel_tag = "🟢 เร่งซื้อ Call ตามน้ำ" if div >= 0 else "🟢 Call ไหลเข้า + IV ยุบ (หนุนขึ้นนุ่ม)"
+        elif net_cp <= -40 and dfut <= 0:
+            accel_tag = "🔴 เร่งซื้อ Put กดลง" if div >= 0 else "🟡 Put เพิ่ม + IV ยุบ (สร้างพื้นรับ/ทยอยทำกำไร)"
+        elif net_cp >= 40 and dfut < -2.0:
+            accel_tag = "🟡 Call สวนรับตอนย่อ (Absorption/ช้อนซื้อ)"
+        elif net_cp <= -40 and dfut > 2.0:
+            accel_tag = "🟡 Put สวนตอนเด้ง (ทยอยทำกำไร/ต้านบน)"
+        else:
+            accel_tag = "⚖️ Call/Put ไหลเข้าสมดุล 2 ฝั่ง"
+
+    if parts:
+        summary_line = " | ".join(parts) + f" -> {accel_tag}"
+    else:
+        summary_line = f"กำลังเริ่มเก็บฐาน 5 นาที (มี {len(valid)} จุด) -> รอรอบถัดไปคำนวณ 15น./30น."
+
+    return {
+        "samples": len(valid),
+        "w5": w5,
+        "w15": w15,
+        "w30": w30,
+        "accel_tag": accel_tag,
+        "summary_line": summary_line,
+    }
+
+
+def collect_5m_call_put_probe() -> None:
+    """
+    เก็บข้อมูล Call / Put Intraday + Strike ที่เพิ่มมากสุดแบบเงียบๆ เบื้องหลังทุก 5 นาที
+    (ไม่แคปภาพ ไม่ส่ง Telegram ไม่เรียก Gemini API — ใช้เวลาเพียง ~10 วินาที)
+    แล้วบันทึกสะสมลง session_state.json เพื่อให้รอบ 15น./30น. นำมาวิเคราะห์แรงเร่งของเงิน
+    """
+    if CONFIG.get("DRY_RUN") or STOP_REQUESTED:
+        return
+    try:
+        from playwright.sync_api import sync_playwright
+        cur = now_th()
+        today_str = get_cme_trading_day(cur)
+        prev_state = load_state(CONFIG["STATE_FILE"]) or {}
+        if prev_state.get("trading_day") != today_str:
+            flow_log = []
+        else:
+            flow_log = list(prev_state.get("flow_5m_log", []))[-47:]
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            ctx = browser.new_context(viewport={"width": 1360, "height": 900}, timezone_id="Asia/Bangkok")
+            page = ctx.new_page()
+            page.goto(CONFIG["HIZEIRIS_URL"], wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(4500)
+            _ensure_gc_gold_selected(page)
+            page.wait_for_timeout(1500)
+            _click_tab_button_in_frames(page, ["CME", "Vol"])
+            page.wait_for_timeout(1800)
+            txt = _extract_frame_texts_and_inputs(page)
+            ctx.close()
+            browser.close()
+
+        if _is_oil_or_non_gold_dom(txt):
+            print("⚠️ [5m Probe] ตรวจพบหน้า CL น้ำมัน — ข้ามรอบเก็บ 5 นาทีนี้")
+            return
+
+        m_intra = re.search(r"Intraday\s+C\s*([0-9,]+)\s*[·•]?\s*P\s*([0-9,]+)", txt, re.IGNORECASE)
+        if not m_intra:
+            return
+        ic = int(m_intra.group(1).replace(",", ""))
+        ip = int(m_intra.group(2).replace(",", ""))
+        fut_v = _parse_float(r"(?:Fut|Futures)\s*([2-5],?[0-9]{3}\.[0-9]+)", txt, 0.0)
+        iv_v = _parse_float(r"ATM\s*vol\s*([0-9]+\.?[0-9]*)", txt, 0.0)
+
+        entry = {
+            "ts": round(cur.timestamp(), 1),
+            "hm": cur.strftime("%H:%M"),
+            "c": ic,
+            "p": ip,
+            "fut": fut_v,
+            "iv": iv_v,
+        }
+        flow_log.append(entry)
+        prev_state["trading_day"] = today_str
+        prev_state["flow_5m_log"] = flow_log[-48:]
+
+        # อัปเดตไฟล์สถานะในเครื่อง (ไม่ต้อง git push ทุก 5 นาทีเพื่อประหยัดเวลา จะ push รวมตอนจบรอบ 15/30 นาที)
+        with open(CONFIG["STATE_FILE"], "w", encoding="utf-8") as f_st:
+            json.dump(prev_state, f_st, ensure_ascii=False, indent=2)
+        p5_stats = analyze_5m_flow_windows(flow_log, ic, ip, fut_v, iv_v, cur)
+        w5, w15, w30 = p5_stats["w5"], p5_stats["w15"], p5_stats["w30"]
+        _log_quant_dataset_row(
+            "Flow_5m_Log",
+            ["Timestamp_TH", "CME_Day", "Contract", "Futures", "Spot", "Intraday_Call", "Intraday_Put", "Intraday_PC",
+             "ATM_IV", "Vol_Chg", "Vol_Tier", "Delta_5m_C", "Delta_5m_P", "Delta_15m_C", "Delta_15m_P", "Delta_30m_C", "Delta_30m_P", "Accel_Tag"],
+            [
+                cur.strftime("%Y-%m-%d %H:%M"), today_str, str(prev_state.get("contract_name", "")),
+                round(fut_v, 2), round(fut_v - float(prev_state.get("diff", 0.0)), 2),
+                ic, ip, round(ip / max(ic, 1), 2), round(iv_v, 2), 0.0, _classify_vol_tier(iv_v),
+                w5[0] if w5 else "", w5[1] if w5 else "",
+                w15[0] if w15 else "", w15[1] if w15 else "",
+                w30[0] if w30 else "", w30[1] if w30 else "", p5_stats["accel_tag"],
+            ],
+        )
+        print(f"📡 [5m Background Probe {entry['hm']} น.] เก็บ Call={ic:,} / Put={ip:,} (Fut {fut_v:,.1f}, IV {iv_v:.2f}%) | สะสม {len(flow_log)} จุด")
+    except Exception as e_p5:
+        print(f"⚠️ [5m Probe] ข้ามรอบเงียบชั่วคราว: {e_p5}")
 
 
 def is_weekend_market_closed(dt: datetime) -> bool:
@@ -6147,6 +6537,12 @@ def start_scheduler():
         except Exception as e:
             print(f"⚠️ ข้ามข้อผิดพลาดย่อยในรอบที่ {round_idx}: {e}")
 
+        if force_weekend:
+            print("🧪 [FORCE_TEST_RUN] ทดสอบเก็บ 5m Call/Put Probe เข้า Google Sheet (Flow_5m_Log)...")
+            collect_5m_call_put_probe()
+            print("✅ [FORCE_TEST_RUN] จบรอบทดสอบ 1 รอบสมบูรณ์ (ส่งครบทั้ง Quant_Rounds_EOD และ Flow_5m_Log)")
+            break
+
         if CONFIG["DRY_RUN"] or STOP_REQUESTED:
             break
 
@@ -6162,11 +6558,18 @@ def start_scheduler():
             print(f"🏁 ใกล้ถึงเวลากะถัดไป ({next_wake.strftime('%H:%M')} น.) — จบกะการทำงานนี้เพื่อส่งต่อให้กะถัดไปอย่างสมบูรณ์")
             break
 
-        print(f"⏳ [{mode_label}] รอส่งรายงานรอบถัดไปเวลา {next_wake.strftime('%H:%M:%S')} น. (อีก {sleep_sec // 60} นาที {sleep_sec % 60} วินาที)...")
-        for _ in range(sleep_sec):
-            if STOP_REQUESTED:
+        print(f"⏳ [{mode_label}] รอส่งรายงานรอบถัดไปเวลา {next_wake.strftime('%H:%M:%S')} น. (อีก {sleep_sec // 60} นาที {sleep_sec % 60} วินาที — เก็บ Call/Put เบื้องหลังทุก 5 นาที)...")
+        last_probe_ts = time.time()
+        while not STOP_REQUESTED:
+            rem_sec = int((next_wake - now_th()).total_seconds())
+            if rem_sec <= 0:
                 break
-            time.sleep(1)
+            # ทุก 5 นาที (300 วินาที) หากยังเหลือเวลามากกว่า 2.5 นาทีก่อนถึงรอบรายงานใหญ่ -> เก็บ Call/Put เบื้องหลังเงียบๆ
+            if (time.time() - last_probe_ts) >= 300 and rem_sec >= 150:
+                collect_5m_call_put_probe()
+                last_probe_ts = time.time()
+                continue
+            time.sleep(min(5, max(1, rem_sec)))
     print("✅ จบกะการทำงานอย่างสมบูรณ์ (Exit 0)")
 
 
