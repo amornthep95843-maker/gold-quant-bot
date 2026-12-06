@@ -1,22 +1,22 @@
 {
-  "trading_day": "2026-12-05",
+  "trading_day": "2026-12-06",
   "contract_name": "G1MZ6",
-  "timestamp": "2026-12-05 22:05",
+  "timestamp": "2026-12-06 09:45",
   "round_str": "รอบ 80/80 เวลา 04:45 (เข้า 04:47)",
   "daily_open_fut": 3681.0,
-  "daily_open_spot": 3656.0,
+  "daily_open_spot": 3681.0,
   "open_iv": 24.39,
   "fixed_dte": 0.8,
   "range_1sd": 42.03,
-  "buy_1sd": 3613.97,
-  "sell_1sd": 3698.03,
-  "buy_2sd": 3571.94,
-  "sell_2sd": 3740.06,
-  "buy_3sd": 3529.91,
-  "sell_3sd": 3782.09,
-  "futures_price": 3819.59,
+  "buy_1sd": 3638.97,
+  "sell_1sd": 3723.03,
+  "buy_2sd": 3596.94,
+  "sell_2sd": 3765.06,
+  "buy_3sd": 3554.91,
+  "sell_3sd": 3807.09,
+  "futures_price": 3794.59,
   "spot_price": 3794.59,
-  "diff": 25.0,
+  "diff": 0.0,
   "atm_iv": 22.48,
   "vol_settle_atm": 24.25,
   "intraday_c": 2740,
@@ -27,23 +27,23 @@
   "session_high": 3796.83,
   "session_low": 3630.72,
   "touched_zones": {
+    "BUY_1SD": {
+      "status": "PASSED",
+      "time": "ช่วงก่อนหน้าของวัน",
+      "price": "3,630.72",
+      "zone_px": "3,638.97"
+    },
     "SELL_1SD": {
       "status": "PASSED",
-      "time": "21:13 น.",
+      "time": "09:45 น.",
       "price": "3,796.83",
-      "zone_px": "3,698.03"
+      "zone_px": "3,723.03"
     },
     "SELL_2SD": {
       "status": "PASSED",
-      "time": "21:13 น.",
+      "time": "09:45 น.",
       "price": "3,796.83",
-      "zone_px": "3,740.06"
-    },
-    "SELL_3SD": {
-      "status": "PASSED",
-      "time": "21:13 น.",
-      "price": "3,796.83",
-      "zone_px": "3,782.09"
+      "zone_px": "3,765.06"
     }
   },
   "eod_scorecard_sent_contract": "OG1Z6",
@@ -84,96 +84,70 @@
   "cot_chart_sent_date": "",
   "strike_inflow_cum": {
     "3600": {
-      "c": 7260,
-      "p": 7320
+      "c": 3630,
+      "p": 3660
     },
     "3690": {
-      "c": 7440,
-      "p": 7500
+      "c": 3720,
+      "p": 3750
     },
     "3780": {
-      "c": 7620,
-      "p": 7680
+      "c": 3810,
+      "p": 3840
     },
     "3870": {
-      "c": 7800,
-      "p": 7860
+      "c": 3900,
+      "p": 3930
     },
     "3965": {
-      "c": 7990,
-      "p": 8050
+      "c": 3995,
+      "p": 4025
     },
     "3975": {
-      "c": 20,
+      "c": 10,
       "p": 0
     },
     "3605": {
       "c": 0,
-      "p": 6
+      "p": 3
     },
     "3705": {
       "c": 0,
-      "p": 4
+      "p": 2
     },
     "3865": {
-      "c": 4,
+      "c": 2,
       "p": 0
     },
     "3885": {
-      "c": 4,
+      "c": 2,
       "p": 0
     }
   },
   "net_gross_gex_pct": 97.0,
   "flow_5m_log": [
     {
-      "ts": 1796480025.9,
-      "hm": "21:13",
+      "ts": 1796525127.0,
+      "hm": "09:45",
       "c": 2740,
       "p": 1890,
-      "fut": 3819.59,
-      "iv": 22.48
-    },
-    {
-      "ts": 1796483148.1,
-      "hm": "22:05",
-      "c": 2740,
-      "p": 1890,
-      "fut": 3819.59,
+      "fut": 3794.59,
       "iv": 22.48
     }
   ],
+  "qa_status": "PASS",
+  "qa_passed": "10/10",
   "round_history": [
     {
-      "time": "21:13",
+      "time": "09:45",
       "round_str": "รอบ 80/80 เวลา 04:45 (เข้า 04:47)",
       "dte": 2.86,
       "live_1sd": 76.0,
       "skew_bias": "CALL_SKEW",
-      "fut": 3819.59,
+      "fut": 3794.59,
       "spot": 3794.59,
-      "delta_from_open": "+138.59",
-      "z_sd": "+3.30SD",
-      "atm_iv": 22.48,
-      "vol_chg": -1.77,
-      "intra_c": 2740,
-      "intra_p": 1890,
-      "intra_pc": 0.69,
-      "oi_c": 1839,
-      "oi_p": 845,
-      "put_wall": 3625.0,
-      "call_wall": 3825.0
-    },
-    {
-      "time": "22:05",
-      "round_str": "รอบ 80/80 เวลา 04:45 (เข้า 04:47)",
-      "dte": 2.86,
-      "live_1sd": 76.0,
-      "skew_bias": "CALL_SKEW",
-      "fut": 3819.59,
-      "spot": 3794.59,
-      "delta_from_open": "+138.59",
-      "z_sd": "+3.30SD",
+      "delta_from_open": "+113.59",
+      "z_sd": "+2.70SD",
       "atm_iv": 22.48,
       "vol_chg": -1.77,
       "intra_c": 2740,

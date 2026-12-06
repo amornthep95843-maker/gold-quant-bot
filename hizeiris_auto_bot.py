@@ -6157,9 +6157,7 @@ def run_once():
         section_messages.append(_build_eod_quant_scorecard(snap, exact_calc, first_touch_map))
         eod_sent_contract = snap.contract_name
         print(f"📋 เพิ่มข้อความสรุปสถิติปิดวัน (EOD Quant Scorecard) สำหรับสัญญา {snap.contract_name} เรียบร้อย!")
-    send_telegram_parts(section_messages, CONFIG["TELEGRAM_BOT_TOKEN"], CONFIG["TELEGRAM_CHAT_ID"])
-
-    # สร้างและส่ง [ภาพที่ 5] สรุปแผนการเล่นฟันธง + [ภาพที่ 6] แผงวิเคราะห์เจ้ามือระดับสถาบัน (GEX Curve + 2D Matrix 7x5 + Strike Dollar Delta)
+    # 1) สร้างภาพกราฟปิดท้าย ([ภาพที่ 5] แผนฟันธง + [ภาพที่ 6] เจ้ามือสถาบัน + [ภาพที่ 7] Hybrid Regime Map + [ภาพที่ 8] COT)
     closing_photos = []
     final_plan_photo = render_final_plan_summary_image(snap, exact_calc, first_touch_map)
     if final_plan_photo is not None:
@@ -6167,6 +6165,9 @@ def run_once():
     inst_dash_photo = render_institutional_dealer_dashboard_image(snap, exact_calc, inst_quant, signal_ledger)
     if inst_dash_photo is not None:
         closing_photos.append(inst_dash_photo)
+    regime_map_photo = render_hybrid_regime_map_image(snap, exact_calc, inst_quant, capital_flow, today_str)
+    if regime_map_photo is not None:
+        closing_photos.append(regime_map_photo)
 
     # ส่งภาพกราฟ COT สัปดาห์ละ 1 ครั้งเมื่อตรวจพบวันที่รายงาน CFTC ใหม่ (เช่น รอบแรกเช้าวันจันทร์)
     cot_chart_sent_date = str(prev_state.get("cot_chart_sent_date", "")) if prev_state else ""
@@ -6180,14 +6181,24 @@ def run_once():
         cot_chart_sent_date = cur_cot_date
         print(f"🏦 เพิ่มภาพ Weekly Macro COT Digest ({cur_cot_date}) ส่งสัปดาห์ละ 1 ครั้งเรียบร้อย!")
 
+    # 2) เขียนไฟล์สัญญาณ MT5 ก่อนตรวจ QA (เพื่อให้ QA สแกน ±3SD และ DTE_LOCK ได้จริงก่อนส่ง)
+    write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str, macro_cot_oi, news_guard, capital_flow)
+
+    # 3) รันระบบตรวจสอบคุณภาพ 10 ด่าน (Runtime Quant QA Guard) — หากด่านวิกฤตไม่ผ่านจะล็อก MT5 อัตโนมัติทันที
+    qa_report = run_quant_research_qa_gate(
+        snap, exact_calc, first_touch_map, inst_quant, capital_flow, section_messages, closing_photos
+    )
+    if len(section_messages) >= 2:
+        section_messages[1] = section_messages[1] + "\n" + str(qa_report["badge"])
+
+    # 4) ส่งข้อความ Telegram (พร้อมป้ายผลตรวจ QA) และส่งภาพกราฟทั้งหมด
+    send_telegram_parts(section_messages, CONFIG["TELEGRAM_BOT_TOKEN"], CONFIG["TELEGRAM_CHAT_ID"])
     if not CONFIG["DRY_RUN"] and closing_photos:
         send_telegram_photos(
             closing_photos,
             CONFIG["TELEGRAM_BOT_TOKEN"],
             CONFIG["TELEGRAM_CHAT_ID"],
         )
-
-    write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str, macro_cot_oi, news_guard, capital_flow)
     _s_hi = float(first_touch_map.get("_session_high", exact_calc["spot"]))
     _s_lo = float(first_touch_map.get("_session_low", exact_calc["spot"]))
     _log_quant_dataset_row(
@@ -6242,6 +6253,8 @@ def run_once():
         "strike_inflow_cum": capital_flow.get("strike_inflow_cum", {}),
         "net_gross_gex_pct": capital_flow.get("net_gross_gex_pct", 0.0),
         "flow_5m_log": flow_5m_log[-48:],
+        "qa_status": qa_report["status"],
+        "qa_passed": f"{qa_report['passed']}/{qa_report['total']}",
         "round_history": round_history,
     })
     print("🎉 ส่งรูปกราฟ 4 ภาพ และรายงานที่ล็อกราคาเปิดตรงกับหน้าเว็บ Hizeiris 100% เข้า Telegram เสร็จสมบูรณ์!")
@@ -6314,7 +6327,7 @@ def _update_regime_map_history(
     flip_fut = round(float(iq.get("gamma_flip", exact_calc.get("spot", 0.0))) + diff_v, 1)
     cw_fut = round(float(snap.call_wall or (fut_live + 100.0)), 1)
     pw_fut = round(float(snap.put_wall or (fut_live - 100.0)), 1)
-    r1_val = max(float(exact_calc.get("table", {}).get("range_1sd", 45.0)), 20.0)
+    r1_val = max(float((exact_calc.get("sd_table_exact") or exact_calc.get("table") or {}).get("range_1sd", 45.0)), 20.0)
     # สเกลความชันของเส้น Net/Gross GEX อิงระยะจริงระหว่าง Call/Put Wall กับ 1SD
     wall_span = max(abs(cw_fut - pw_fut) * 0.55, r1_val * 2.8, 95.0)
     ng_pct = round(float(cf.get("net_gross_gex_pct", 0.0)), 1)
@@ -6395,8 +6408,8 @@ def render_hybrid_regime_map_image(
             # Fallback กรณี Yahoo Finance ขัดข้องชั่วคราว (ใช้ข้อมูลรอบวันปัจจุบันจากบอท)
             last_4_days = [today_str]
             o_f = float(exact_calc.get("open_fut", fut_live))
-            hi_f = max(o_f, fut_live, float(exact_calc.get("table", {}).get("sell_1sd", fut_live)) + float(snap.diff or 0.0))
-            lo_f = min(o_f, fut_live, float(exact_calc.get("table", {}).get("buy_1sd", fut_live)) + float(snap.diff or 0.0))
+            hi_f = max(o_f, fut_live, float((exact_calc.get("sd_table_exact") or exact_calc.get("table") or {}).get("sell_1sd", fut_live)) + float(snap.diff or 0.0))
+            lo_f = min(o_f, fut_live, float((exact_calc.get("sd_table_exact") or exact_calc.get("table") or {}).get("buy_1sd", fut_live)) + float(snap.diff or 0.0))
             sess_groups[today_str] = [{"ts": int(now_th().timestamp()), "o": o_f, "h": hi_f, "l": lo_f, "c": fut_live}]
 
         # เตรียมแท่งเทียน 4 เซสชันล่าสุด + Sparkline 30 วัน
@@ -6648,6 +6661,153 @@ def render_hybrid_regime_map_image(
     except Exception as e_rm:
         print(f"⚠️ สร้าง [ภาพที่ 7] Hybrid Regime Map ไม่สำเร็จ: {e_rm}")
         return None
+
+
+
+
+def run_quant_research_qa_gate(
+    snap: HizeirisSnapshot,
+    exact_calc: Dict,
+    first_touch_map: Dict,
+    inst_quant: Dict,
+    capital_flow: Dict,
+    section_messages: List[str],
+    closing_photos: List[Tuple[str, str]],
+    mt5_txt_path: str = "mt5_signal.txt",
+) -> Dict[str, object]:
+    """
+    ระบบตรวจสอบคุณภาพเชิงปริมาณอัตโนมัติในตัวบอท (10-Point Runtime Quant QA Guard)
+    ตรวจครบทุกกฎงานวิจัยก่อนส่งคำสั่งเข้า MT5 และรายงานผล QA ลง Telegram + Log ทุกรอบ:
+      QA-01: ตรวจราคาทองคำแท้ (กันดึงหน้า CL น้ำมันพลาด)
+      QA-02: ตรวจความตรงกันของราคาเปิด Open Fut / Open Spot / Diff และลำดับ 1SD < 2SD < 3SD
+      QA-03: ตรวจสมการ Single-Entry TP/SL ฝั่ง BUY และ SELL
+      QA-04: ตรวจตรรกะ First Touch (PASSED ต้องผ่าน TOUCHED และ High >= Spot >= Low)
+      QA-05: ตรวจกฎเหล็ก ±3SD (ห้ามหลุดเข้าไฟล์ Pending อัตโนมัติของ MT5)
+      QA-06: ตรวจกฎ DTE < 0.04 และช่วงพักกลางคืน 01:30–06:29 น. ต้องล็อก DTE_LOCK=1
+      QA-07: ตรวจขอบเขต 5-Pillar (-100..+100), Net/Gross GEX (-100..+100) และ Flow/Recovery Mode
+      QA-08: ตรวจความบริสุทธิ์ 100% Pure Quant (ห้ามมีคำ Retail TA หรือ Portfolio/Kelly Sizing)
+      QA-09: ตรวจความสมบูรณ์ของไฟล์ภาพกราฟที่สร้างในรอบนี้
+      QA-10: ตรวจความพร้อมของฐานข้อมูล 3 เดือน (quant_data CSV & regime_map_history.json)
+    """
+    checks: List[Tuple[str, bool, bool, str]] = []  # (code, passed, is_critical, detail)
+
+    spot = float(exact_calc.get("spot", 0.0))
+    open_spot = float(exact_calc.get("open_spot", 0.0))
+    open_fut = float(exact_calc.get("open_fut", 0.0))
+    tb = exact_calc.get("sd_table_exact") or exact_calc.get("table") or {}
+
+    # QA-01: Gold price sanity (no CL oil contamination)
+    ok1 = (1500.0 <= spot <= 9000.0) and (1500.0 <= open_fut <= 9000.0)
+    checks.append(("QA-01", ok1, True, f"Spot={spot:.2f} OpenFut={open_fut:.2f}"))
+
+    # QA-02: Open parity & SD monotonicity
+    diff_err = abs((open_fut - open_spot) - float(snap.diff or 0.0))
+    r1, r2, r3 = float(tb.get("range_1sd", 0)), float(tb.get("range_2sd", 0)), float(tb.get("range_3sd", 0))
+    ok2 = (diff_err <= 0.25) and (0 < r1 < r2 < r3)
+    checks.append(("QA-02", ok2, True, f"diff_err={diff_err:.2f} SD={r1:.1f}/{r2:.1f}/{r3:.1f}"))
+
+    # QA-03: Single-Entry TP/SL math assertions
+    ok3 = True
+    try:
+        for b_card in exact_calc.get("buy_setups", []):
+            e = float(b_card["entry_spot_num"])
+            tp1 = float(str(b_card["tp1"]).replace(",", ""))
+            sl = float(str(b_card["sl_bozovic"]).replace(",", ""))
+            if not (tp1 > e > sl > 0):
+                ok3 = False
+        for s_card in exact_calc.get("sell_setups", []):
+            e = float(s_card["entry_spot_num"])
+            tp1 = float(str(s_card["tp1"]).replace(",", ""))
+            sl = float(str(s_card["sl_bozovic"]).replace(",", ""))
+            if not (0 < tp1 < e < sl):
+                ok3 = False
+    except Exception:
+        ok3 = False
+    checks.append(("QA-03", ok3, True, "Single-Entry TP/SL Math"))
+
+    # QA-04: First Touch consistency
+    ok4 = True
+    for zk in ("BUY_1SD", "BUY_2SD", "PUT_WALL", "SELL_1SD", "SELL_2SD", "CALL_WALL"):
+        zi = first_touch_map.get(zk)
+        if isinstance(zi, dict) and zi.get("is_passed") and not zi.get("is_touched"):
+            ok4 = False
+    s_hi = float(first_touch_map.get("_session_high", spot))
+    s_lo = float(first_touch_map.get("_session_low", spot))
+    if s_hi + 0.5 < spot or s_lo - 0.5 > spot:
+        ok4 = False
+    checks.append(("QA-04", ok4, False, f"FirstTouch Hi={s_hi:.1f}/Lo={s_lo:.1f}"))
+
+    # QA-05: ±3SD never in MT5 blind Pending file
+    mt5_body = open(mt5_txt_path, "r", encoding="utf-8").read() if os.path.exists(mt5_txt_path) else ""
+    ok5 = ("BUY_3SD" not in mt5_body) and ("SELL_3SD" not in mt5_body)
+    checks.append(("QA-05", ok5, True, "No ±3SD Blind Pending"))
+
+    # QA-06: DTE < 0.04 & Overnight 01:30-06:29 lock parity
+    cur_t = now_th()
+    must_lock = (float(snap.dte) < 0.04) or (cur_t.hour == 1 and cur_t.minute >= 30) or (2 <= cur_t.hour <= 5) or (cur_t.hour == 6 and cur_t.minute < 30)
+    ok6 = (not must_lock) or ("DTE_LOCK=1" in mt5_body)
+    checks.append(("QA-06", ok6, True, f"DTE={snap.dte:.2f} must_lock={must_lock}"))
+
+    # QA-07: Institutional metrics bounds
+    sc = int(inst_quant.get("confluence_score", 0))
+    ng_p = float(capital_flow.get("net_gross_gex_pct", 0.0))
+    fm = str(capital_flow.get("flow_mode", ""))
+    ok7 = (-100 <= sc <= 100) and (-100.0 <= ng_p <= 100.0) and (fm in ("RESEARCH_PINNING", "FOLLOW_FLOW", "BALANCED_RESEARCH", "NO_FLIP_EXTREME"))
+    checks.append(("QA-07", ok7, False, f"Score={sc} NGGEX={ng_p:.1f}% Mode={fm}"))
+
+    # QA-08: 100% Pure Quant (Zero retail TA & Zero Kelly/Portfolio sizing)
+    joined_msg = "\n".join(section_messages or []).lower()
+    bad_terms = ["order block", "fair value gap", "elliott wave", "fibonacci", "choch", "smart money concept", "quarter-kelly", "kelly size"]
+    leaked = [bt for bt in bad_terms if bt in joined_msg]
+    ok8 = (len(leaked) == 0)
+    checks.append(("QA-08", ok8, False, f"PureQuant leaked={leaked}"))
+
+    # QA-09: Charts generated cleanly
+    ok9 = all(os.path.exists(p) and os.path.getsize(p) > 5000 for p, _ in (closing_photos or []))
+    if not CONFIG.get("DRY_RUN"):
+        ok9 = ok9 and (len(closing_photos or []) >= 2)
+    checks.append(("QA-09", ok9, False, f"Charts={len(closing_photos or [])}"))
+
+    # QA-10: 3-Month Database & History persistence ready
+    ok10 = os.path.isdir("quant_data") and os.path.exists(os.path.join("quant_data", "regime_map_history.json"))
+    checks.append(("QA-10", ok10, False, "quant_data ready"))
+
+    passed_cnt = sum(1 for _, p, _, _ in checks if p)
+    total_cnt = len(checks)
+    crit_fails = [f"{c}({d})" for c, p, crit, d in checks if (not p and crit)]
+    warn_fails = [f"{c}({d})" for c, p, crit, d in checks if (not p and not crit)]
+
+    # Fail-Safe: หากด่านวิกฤต (Critical) ไม่ผ่าน -> บังคับ DTE_LOCK=1 ใน mt5_signal.txt ทันทีเพื่อปกป้องพอร์ต MT5!
+    if crit_fails and os.path.exists(mt5_txt_path):
+        try:
+            safe_body = re.sub(r"DTE_LOCK=\d+", "DTE_LOCK=1", mt5_body)
+            if "DTE_LOCK=1" not in safe_body:
+                safe_body = "DTE_LOCK=1\n" + safe_body
+            with open(mt5_txt_path, "w", encoding="utf-8") as fm_out:
+                fm_out.write(safe_body)
+            print(f"🚨 [QA FAIL-SAFE] บังคับ DTE_LOCK=1 ใน mt5_signal.txt เพราะด่านวิกฤตไม่ผ่าน: {crit_fails}")
+        except Exception as e_fs:
+            print(f"⚠️ QA Fail-Safe write error: {e_fs}")
+
+    if passed_cnt == total_cnt:
+        badge = f"✅ *Quant QA Guard*: ผ่านครบ `{passed_cnt}/{total_cnt}` ด่าน (Math · First Touch · ±3SD · DTE/News · Pure Quant · Charts · DB)"
+        status = "PASS"
+    elif crit_fails:
+        badge = f"🚨 *Quant QA Guard (`{passed_cnt}/{total_cnt}`)*: พบด่านวิกฤต `{', '.join(crit_fails)}` — บังคับล็อก MT5 `DTE_LOCK=1` อัตโนมัติ!"
+        status = "CRITICAL_LOCK"
+    else:
+        badge = f"⚠️ *Quant QA Guard (`{passed_cnt}/{total_cnt}`)*: เตือนย่อย `{', '.join(warn_fails)}` (ด่านวิกฤตผ่านครบ)"
+        status = "WARN"
+
+    print(f"🛡️ [Runtime Quant QA] {status} ({passed_cnt}/{total_cnt}) | Crit={crit_fails} | Warn={warn_fails}")
+    return {
+        "status": status,
+        "passed": passed_cnt,
+        "total": total_cnt,
+        "crit_fails": crit_fails,
+        "warn_fails": warn_fails,
+        "badge": badge,
+    }
 
 
 def _classify_vol_tier(atm_iv: float) -> str:
