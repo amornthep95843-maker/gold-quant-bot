@@ -2378,6 +2378,8 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
         _tmp_vchg = _parse_float(r"Vol\s*Chg\s*([+\-]?[0-9]+\.?[0-9]*)", text_main, 0.0)
         svg_metrics = _extract_realtime_chart_svg_metrics(page, shot_path=shot_cme_vol, atm_iv_ref=_tmp_atm, vol_settle_ref=round(_tmp_atm - _tmp_vchg, 2) if _tmp_atm > 0 else 0.0)
         print(f"✅ แคปภาพที่ 2 (แท็บ CME · Vol รอบปัจจุบัน, ดึงหัวเสา SVG จริง {len(svg_metrics.get('pillars', []))} เสา) สำเร็จ!")
+        _tmp_fut_ref = _parse_float(r"(?:Fut|Futures)\s*([2-5],?[0-9]{3}\.?[0-9]*)", text_main, 0.0)
+        tv_copy_data = _scrape_hizeiris_copy_tab(page, center_fut=_tmp_fut_ref)
 
         if _click_tab_button_in_frames(page, ["OI", "ทุกสัญญา"]):
             page.wait_for_timeout(2200)
@@ -2421,6 +2423,7 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
         "text_cot": text_cot,
         "shot_cot": shot_cot,
         "svg_metrics": svg_metrics,
+        "tv_copy_data": tv_copy_data,
         "raw_text": (
             f"[VIEW 1: SD · diff (Fixed DTE {fixed_dte})]\n{text_diff_tab}\n\n"
             f"[VIEW 2: CME · Vol (Current Round)]\n{text_main}\n\n"
@@ -2429,6 +2432,97 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
             f"[VIEW 4: COT]\n{text_cot}"
         ),
     }
+
+
+
+def _parse_hizeiris_tv_copy_box(raw_txt: str, center_fut: float = 0.0, max_rows: int = 36) -> Tuple[str, List[Tuple[int, int, int]]]:
+    """แปลงข้อความจากแท็บ 'คัดลอก' ของ Hizeiris (DLT=... และ strike,call,put) ให้พร้อมส่งเข้า MT5 EA"""
+    dlt_str = ""
+    rows: List[Tuple[int, int, int]] = []
+    if not raw_txt:
+        return dlt_str, rows
+    m_dlt = re.search(r"DLT=([^;\r\n]+)", raw_txt)
+    if m_dlt:
+        dlt_str = m_dlt.group(1).strip()
+    for line in raw_txt.splitlines():
+        m = re.match(r"^\s*([2-5][0-9]{3}(?:\.0)?)\s*,\s*([0-9]+)\s*,\s*([0-9]+)\s*$", line.strip())
+        if not m:
+            continue
+        k = int(float(m.group(1)))
+        c_v = int(m.group(2))
+        p_v = int(m.group(3))
+        if c_v == 0 and p_v == 0:
+            continue
+        if center_fut > 1000.0 and abs(k - center_fut) > 220.0:
+            continue
+        rows.append((k, c_v, p_v))
+    if len(rows) > max_rows:
+        rows.sort(key=lambda r: (r[1] + r[2]), reverse=True)
+        rows = sorted(rows[:max_rows], key=lambda r: r[0])
+    else:
+        rows.sort(key=lambda r: r[0])
+    return dlt_str, rows
+
+
+def _scrape_hizeiris_copy_tab(page, center_fut: float = 0.0) -> Dict[str, object]:
+    """คลิกแท็บ 'คัดลอก' บน Hizeiris แล้วสลับดึงทั้ง Intraday Volume และ Open Interest อัตโนมัติ"""
+    out = {"dlt": "", "intra_bars": [], "oi_bars": []}
+    try:
+        if not _click_tab_button_in_frames(page, ["คัดลอก"]):
+            return out
+        page.wait_for_timeout(1000)
+
+        def _select_and_read(option_label: str) -> str:
+            for frame in page.frames:
+                try:
+                    val = frame.locator("body").evaluate(
+                        """(body, optLabel) => {
+                            const sels = Array.from(document.querySelectorAll('select'));
+                            for (const s of sels) {
+                                const opts = Array.from(s.options || []);
+                                const hit = opts.find(o => (o.text || '').includes(optLabel));
+                                if (hit) {
+                                    s.value = hit.value;
+                                    s.dispatchEvent(new Event('change', {bubbles: true}));
+                                    s.dispatchEvent(new Event('input', {bubbles: true}));
+                                    return 'SELECTED';
+                                }
+                            }
+                            return '';
+                        }""",
+                        option_label,
+                        timeout=2500,
+                    )
+                    if val == "SELECTED":
+                        page.wait_for_timeout(800)
+                        txt = frame.locator("body").evaluate(
+                            """body => {
+                                const tas = Array.from(document.querySelectorAll('textarea'));
+                                for (const ta of tas) {
+                                    if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
+                                }
+                                return '';
+                            }""",
+                            timeout=2500,
+                        )
+                        if txt:
+                            return str(txt)
+                except Exception:
+                    continue
+            return ""
+
+        raw_intra = _select_and_read("Intraday Volume")
+        dlt_i, bars_i = _parse_hizeiris_tv_copy_box(raw_intra, center_fut)
+        raw_oi = _select_and_read("Open Interest")
+        dlt_o, bars_o = _parse_hizeiris_tv_copy_box(raw_oi, center_fut)
+
+        out["dlt"] = dlt_i or dlt_o
+        out["intra_bars"] = bars_i
+        out["oi_bars"] = bars_o
+        print(f"📊 ดึงแท็บ 'คัดลอก' Hizeiris สำเร็จ: Intraday {len(bars_i)} strikes | OI {len(bars_o)} strikes | DLT={'OK' if out['dlt'] else '-'}")
+    except Exception as e_cp:
+        print(f"⚠️ ข้ามแท็บ 'คัดลอก' ชั่วคราว: {e_cp}")
+    return out
 
 
 def _parse_float(pattern: str, text: str, default: float = 0.0) -> float:
@@ -5862,6 +5956,8 @@ def write_mt5_signal_files(
     macro_cot_oi: Optional[Dict[str, object]] = None,
     news_guard: Optional[Dict[str, object]] = None,
     capital_flow: Optional[Dict[str, object]] = None,
+    inst_quant: Optional[Dict[str, object]] = None,
+    capture: Optional[Dict[str, object]] = None,
 ) -> None:
     """
     สร้างไฟล์สัญญาณ mt5_signal.txt และ mt5_signal.json อัปเดตขึ้น GitHub ทุกรอบ
@@ -5909,6 +6005,15 @@ def write_mt5_signal_files(
         f"FLOW_MODE={(capital_flow or {}).get('flow_mode', 'BALANCED_RESEARCH')}",
         f"REC_MODE={(capital_flow or {}).get('rec_mode', 'FLIP_2X')}",
         f"REC_MULT={float((capital_flow or {}).get('rec_mult', 2.0)):.2f}",
+        f"DIFF={float(snap.diff or 0.0):.2f}",
+        f"GAMMA_FLIP={float((inst_quant or {}).get('gamma_flip', 0.0)):.2f}",
+        f"RANGE_1SD={float((exact_calc.get('sd_table_exact') or {}).get('range_1sd', 0.0)):.2f}",
+        f"CME_DLT={str(((capture or {}).get('tv_copy_data') or {}).get('dlt', ''))}",
+        f"OI_BARS={'|'.join(f'{k},{c},{p}' for k,c,p in (((capture or {}).get('tv_copy_data') or {}).get('oi_bars') or []))}",
+        f"INTRA_BARS={'|'.join(f'{k},{c},{p}' for k,c,p in (((capture or {}).get('tv_copy_data') or {}).get('intra_bars') or []))}",
+        f"OPEN_IV={float(exact_calc.get('open_iv', snap.atm_iv or 0.0)):.2f}",
+        f"LIVE_IV={float(snap.atm_iv or 0.0):.2f}",
+        f"DELTA_IV={float(snap.atm_iv or 0.0) - float(exact_calc.get('open_iv', snap.atm_iv or 0.0)):+.2f}",
         f"OPEN_SPOT={exact_calc['open_spot']:.2f}",
         f"SPOT_NOW={exact_calc['spot']:.2f}",
         f"PUT_WALL={ws['put_wall_spot']:.2f}",
@@ -6182,7 +6287,7 @@ def run_once():
         print(f"🏦 เพิ่มภาพ Weekly Macro COT Digest ({cur_cot_date}) ส่งสัปดาห์ละ 1 ครั้งเรียบร้อย!")
 
     # 2) เขียนไฟล์สัญญาณ MT5 ก่อนตรวจ QA (เพื่อให้ QA สแกน ±3SD และ DTE_LOCK ได้จริงก่อนส่ง)
-    write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str, macro_cot_oi, news_guard, capital_flow)
+    write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str, macro_cot_oi, news_guard, capital_flow, inst_quant, cap)
 
     # 3) รันระบบตรวจสอบคุณภาพ 10 ด่าน (Runtime Quant QA Guard) — หากด่านวิกฤตไม่ผ่านจะล็อก MT5 อัตโนมัติทันที
     qa_report = run_quant_research_qa_gate(
