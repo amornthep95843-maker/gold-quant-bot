@@ -1,9 +1,5 @@
 TRADING_DAY=2026-12-06
-<<<<<<< Updated upstream
-UPDATED_TH=2026-12-06 16:55
-=======
-UPDATED_TH=2026-12-06 17:08
->>>>>>> Stashed changes
+UPDATED_TH=2026-12-06 17:29
 CONTRACT=G1MZ6
 ROUND_STR=รอบ 80/80 เวลา 04:45 (เข้า 04:47)
 DTE=2.86
