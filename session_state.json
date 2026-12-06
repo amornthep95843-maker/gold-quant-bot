@@ -1,7 +1,11 @@
 {
   "trading_day": "2026-12-06",
   "contract_name": "G1MZ6",
+<<<<<<< Updated upstream
   "timestamp": "2026-12-06 19:10",
+=======
+  "timestamp": "2026-12-06 21:07",
+>>>>>>> Stashed changes
   "round_str": "รอบ 80/80 เวลา 04:45 (เข้า 04:47)",
   "daily_open_fut": 3681.0,
   "daily_open_spot": 3681.0,
@@ -61,7 +65,7 @@
     "next_contract": "G2TZ6",
     "next_max_pain": "3700 (+0.6 SD)",
     "monthly_contract": "OGF7",
-    "monthly_max_pain": "3815 (+0.6 SD)",
+    "monthly_max_pain": "3815 (+0.7 SD)",
     "monthly_walls": "3500/4000",
     "all_max_pain": "3800 (+0.6 SD)",
     "has_cot": false,
@@ -78,7 +82,7 @@
     "swap_index": null,
     "cot_bias": "ยังไม่มีข้อมูล COT",
     "cot_bias_code": "NEUTRAL",
-    "summary_oi_line": "เปลี่ยน OI วันนี้ `C -10 / P +584` | โซน `3700–3750` | ถัดไป `G2TZ6` MP `3700 (+0.6 SD)` | ภาพเดือน `OGF7` MP `3815 (+0.6 SD)` (กำแพง `3500/4000`)",
+    "summary_oi_line": "เปลี่ยน OI วันนี้ `C -10 / P +584` | โซน `3700–3750` | ถัดไป `G2TZ6` MP `3700 (+0.6 SD)` | ภาพเดือน `OGF7` MP `3815 (+0.7 SD)` (กำแพง `3500/4000`)",
     "summary_cot_line": "รอซิงก์ข้อมูล COT รายสัปดาห์"
   },
   "cot_chart_sent_date": "",
@@ -143,8 +147,13 @@
       "iv": 22.48
     },
     {
+<<<<<<< Updated upstream
       "ts": 1796559058.9,
       "hm": "19:10",
+=======
+      "ts": 1796566049.6,
+      "hm": "21:07",
+>>>>>>> Stashed changes
       "c": 2740,
       "p": 1890,
       "fut": 3794.59,
@@ -195,7 +204,11 @@
       "call_wall": 3825.0
     },
     {
+<<<<<<< Updated upstream
       "time": "19:10",
+=======
+      "time": "21:07",
+>>>>>>> Stashed changes
       "round_str": "รอบ 80/80 เวลา 04:45 (เข้า 04:47)",
       "dte": 2.86,
       "live_1sd": 76.0,
