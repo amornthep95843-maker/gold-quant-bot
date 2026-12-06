@@ -6014,6 +6014,8 @@ def write_mt5_signal_files(
         f"OPEN_IV={float(exact_calc.get('open_iv', snap.atm_iv or 0.0)):.2f}",
         f"LIVE_IV={float(snap.atm_iv or 0.0):.2f}",
         f"DELTA_IV={float(snap.atm_iv or 0.0) - float(exact_calc.get('open_iv', snap.atm_iv or 0.0)):+.2f}",
+        f"VRP={float((inst_quant or {}).get('vrp', 0.0)):+.2f}",
+        f"FLOW_15M_DIR={str((capital_flow or {}).get('flow_15m_dir', 'NEUTRAL'))}",
         f"OPEN_SPOT={exact_calc['open_spot']:.2f}",
         f"SPOT_NOW={exact_calc['spot']:.2f}",
         f"PUT_WALL={ws['put_wall_spot']:.2f}",
@@ -6254,6 +6256,14 @@ def run_once():
     })
     flow_5m_stats = analyze_5m_flow_windows(flow_5m_log, snap.intraday_c, snap.intraday_p, exact_calc["implied_live_fut"], snap.atm_iv)
     capital_flow["flow_5m_summary"] = flow_5m_stats["summary_line"]
+    _w15 = flow_5m_stats.get("w15") or flow_5m_stats.get("w30") or flow_5m_stats.get("w5")
+    _f15_dir = "NEUTRAL"
+    if _w15 is not None:
+        if (_w15[0] - _w15[1]) >= 40:
+            _f15_dir = "CALL"
+        elif (_w15[1] - _w15[0]) >= 40:
+            _f15_dir = "PUT"
+    capital_flow["flow_15m_dir"] = _f15_dir
     signal_ledger = _update_verified_signal_ledger(prev_state, snap, exact_calc, first_touch_map, today_str)
     section_messages = synthesize_full_report_messages(snap, exact_calc, cap, CONFIG["GEMINI_API_KEY"], prev_state, round_history, first_touch_map, inst_quant, signal_ledger, macro_cot_oi, news_guard, capital_flow)
     eod_sent_contract = str(prev_state.get("eod_scorecard_sent_contract", "")) if prev_state else ""
