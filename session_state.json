@@ -1,7 +1,11 @@
 {
   "trading_day": "2026-12-06",
   "contract_name": "G1MZ6",
+<<<<<<< Updated upstream
   "timestamp": "2026-12-06 16:55",
+=======
+  "timestamp": "2026-12-06 17:07",
+>>>>>>> Stashed changes
   "round_str": "รอบ 80/80 เวลา 04:45 (เข้า 04:47)",
   "daily_open_fut": 3681.0,
   "daily_open_spot": 3681.0,
@@ -143,8 +147,13 @@
       "iv": 22.48
     },
     {
+<<<<<<< Updated upstream
       "ts": 1796550923.6,
       "hm": "16:55",
+=======
+      "ts": 1796551648.3,
+      "hm": "17:07",
+>>>>>>> Stashed changes
       "c": 2740,
       "p": 1890,
       "fut": 3794.59,
@@ -195,7 +204,11 @@
       "call_wall": 3825.0
     },
     {
+<<<<<<< Updated upstream
       "time": "16:55",
+=======
+      "time": "17:07",
+>>>>>>> Stashed changes
       "round_str": "รอบ 80/80 เวลา 04:45 (เข้า 04:47)",
       "dte": 2.86,
       "live_1sd": 76.0,
