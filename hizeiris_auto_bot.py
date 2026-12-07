@@ -2296,7 +2296,7 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
             page.wait_for_timeout(3000)
         _wait_for_latest_15min_round(page, url)
         _expand_iframes_for_full_charts(page)
-        page.wait_for_timeout(800)
+        page.wait_for_timeout(1300)
 
         text_plan_tab = _extract_frame_texts_and_inputs(page)
 
@@ -2465,8 +2465,8 @@ def _parse_hizeiris_tv_copy_box(raw_txt: str, center_fut: float = 0.0, max_rows:
 
 
 def _scrape_hizeiris_copy_tab(page, center_fut: float = 0.0) -> Dict[str, object]:
-    """คลิกแท็บ 'คัดลอก' บน Hizeiris แล้วสลับดึงทั้ง Intraday Volume และ Open Interest อัตโนมัติ"""
-    out = {"dlt": "", "intra_bars": [], "oi_bars": []}
+    """คลิกแท็บ 'คัดลอก' บน Hizeiris แล้วสลับดึงทั้ง Intraday Volume, Open Interest และเส้น Vol Smile (VOLN/VOLS)"""
+    out = {"dlt": "", "voln": "", "vols": "", "intra_bars": [], "oi_bars": []}
     try:
         if not _click_tab_button_in_frames(page, ["คัดลอก"]):
             return out
@@ -2482,9 +2482,10 @@ def _scrape_hizeiris_copy_tab(page, center_fut: float = 0.0) -> Dict[str, object
                                 const opts = Array.from(s.options || []);
                                 const hit = opts.find(o => (o.text || '').includes(optLabel));
                                 if (hit) {
+                                    s.selectedIndex = opts.indexOf(hit);
                                     s.value = hit.value;
-                                    s.dispatchEvent(new Event('change', {bubbles: true}));
                                     s.dispatchEvent(new Event('input', {bubbles: true}));
+                                    s.dispatchEvent(new Event('change', {bubbles: true}));
                                     return 'SELECTED';
                                 }
                             }
@@ -2517,6 +2518,11 @@ def _scrape_hizeiris_copy_tab(page, center_fut: float = 0.0) -> Dict[str, object
         dlt_o, bars_o = _parse_hizeiris_tv_copy_box(raw_oi, center_fut)
 
         out["dlt"] = dlt_i or dlt_o
+        _mv_src = raw_intra or raw_oi or ""
+        _m_vn = re.search(r"VOLN=([^;\r\n]+)", _mv_src)
+        _m_vs = re.search(r"VOLS=([^;\r\n]+)", _mv_src)
+        out["voln"] = _m_vn.group(1).strip() if _m_vn else ""
+        out["vols"] = _m_vs.group(1).strip() if _m_vs else ""
         out["intra_bars"] = bars_i
         out["oi_bars"] = bars_o
         print(f"📊 ดึงแท็บ 'คัดลอก' Hizeiris สำเร็จ: Intraday {len(bars_i)} strikes | OI {len(bars_o)} strikes | DLT={'OK' if out['dlt'] else '-'}")
@@ -6009,6 +6015,8 @@ def write_mt5_signal_files(
         f"GAMMA_FLIP={float((inst_quant or {}).get('gamma_flip', 0.0)):.2f}",
         f"RANGE_1SD={float((exact_calc.get('sd_table_exact') or {}).get('range_1sd', 0.0)):.2f}",
         f"CME_DLT={str(((capture or {}).get('tv_copy_data') or {}).get('dlt', ''))}",
+        f"CME_VOLN={str(((capture or {}).get('tv_copy_data') or {}).get('voln', ''))}",
+        f"CME_VOLS={str(((capture or {}).get('tv_copy_data') or {}).get('vols', ''))}",
         f"OI_BARS={'|'.join(f'{k},{c},{p}' for k,c,p in (((capture or {}).get('tv_copy_data') or {}).get('oi_bars') or []))}",
         f"INTRA_BARS={'|'.join(f'{k},{c},{p}' for k,c,p in (((capture or {}).get('tv_copy_data') or {}).get('intra_bars') or []))}",
         f"OPEN_IV={float(exact_calc.get('open_iv', snap.atm_iv or 0.0)):.2f}",
