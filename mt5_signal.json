@@ -1,15 +1,15 @@
 {
   "trading_day": "2026-12-07",
-  "updated_th": "2026-12-07 21:35",
+  "updated_th": "2026-12-07 21:49",
   "contract": "G1MZ6",
-  "round_str": "รอบ 159/159 เวลา 21:30 (เข้า 21:31)",
-  "dte": 0.17,
+  "round_str": "รอบ 162/162 เวลา 21:45 (เข้า 21:46)",
+  "dte": 0.16,
   "dte_lock": false,
   "open_spot": 3800.6,
-  "spot_now": 3762.76,
+  "spot_now": 3770.63,
   "put_wall": 3725.0,
   "call_wall": 3810.0,
-  "max_pain": 3760.0,
+  "max_pain": 3770.0,
   "zones": [
     {
       "id": "BUY_1SD",
