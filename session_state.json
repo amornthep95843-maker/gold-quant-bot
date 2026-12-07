@@ -1,8 +1,8 @@
 {
   "trading_day": "2026-12-07",
   "contract_name": "G1MZ6",
-  "timestamp": "2026-12-07 06:48",
-  "round_str": "รอบ 82/82 เวลา 06:45 (เข้า 06:46)",
+  "timestamp": "2026-12-07 07:04",
+  "round_str": "รอบ 83/83 เวลา 07:00 (เข้า 07:02)",
   "daily_open_fut": 3825.6,
   "daily_open_spot": 3800.6,
   "open_iv": 21.79,
@@ -14,18 +14,18 @@
   "sell_2sd": 3878.65,
   "buy_3sd": 3683.52,
   "sell_3sd": 3917.68,
-  "futures_price": 3835.22,
-  "spot_price": 3810.22,
+  "futures_price": 3840.78,
+  "spot_price": 3815.78,
   "diff": 25.0,
   "atm_iv": 21.79,
-  "vol_settle_atm": 22.02,
-  "intraday_c": 81,
-  "intraday_p": 55,
+  "vol_settle_atm": 22.14,
+  "intraday_c": 133,
+  "intraday_p": 228,
   "put_wall": 3750.0,
   "call_wall": 3900.0,
   "max_pain": 3800.0,
-  "session_high": 3810.22,
-  "session_low": 3810.22,
+  "session_high": 3818.41,
+  "session_low": 3785.41,
   "touched_zones": {},
   "eod_scorecard_sent_contract": "",
   "signal_ledger": {
@@ -91,9 +91,29 @@
     "3800": {
       "c": 3828,
       "p": 3715
+    },
+    "3725": {
+      "c": 3740,
+      "p": 3755
+    },
+    "3770": {
+      "c": 3785,
+      "p": 3800
+    },
+    "3815": {
+      "c": 3830,
+      "p": 3845
+    },
+    "3860": {
+      "c": 3875,
+      "p": 3890
+    },
+    "3905": {
+      "c": 3920,
+      "p": 3935
     }
   },
-  "net_gross_gex_pct": 39.1,
+  "net_gross_gex_pct": 70.2,
   "flow_5m_log": [
     {
       "ts": 1796600934.2,
@@ -101,6 +121,30 @@
       "c": 81,
       "p": 55,
       "fut": 3835.22,
+      "iv": 21.79
+    },
+    {
+      "ts": 1796601254.9,
+      "hm": "06:54",
+      "c": 81,
+      "p": 55,
+      "fut": 0.0,
+      "iv": 21.79
+    },
+    {
+      "ts": 1796601566.8,
+      "hm": "06:59",
+      "c": 81,
+      "p": 55,
+      "fut": 0.0,
+      "iv": 21.79
+    },
+    {
+      "ts": 1796601890.5,
+      "hm": "07:04",
+      "c": 133,
+      "p": 228,
+      "fut": 3840.78,
       "iv": 21.79
     }
   ],
@@ -124,6 +168,26 @@
       "intra_pc": 0.68,
       "oi_c": 1686,
       "oi_p": 1097,
+      "put_wall": 3750.0,
+      "call_wall": 3900.0
+    },
+    {
+      "time": "07:04",
+      "round_str": "รอบ 83/83 เวลา 07:00 (เข้า 07:02)",
+      "dte": 0.77,
+      "live_1sd": 38.4,
+      "skew_bias": "PUT_SKEW",
+      "fut": 3840.78,
+      "spot": 3815.78,
+      "delta_from_open": "+15.18",
+      "z_sd": "+0.39SD",
+      "atm_iv": 21.79,
+      "vol_chg": -0.35,
+      "intra_c": 133,
+      "intra_p": 228,
+      "intra_pc": 1.71,
+      "oi_c": 1746,
+      "oi_p": 982,
       "put_wall": 3750.0,
       "call_wall": 3900.0
     }

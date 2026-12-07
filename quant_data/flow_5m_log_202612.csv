@@ -1,0 +1,3 @@
+Timestamp_TH,CME_Day,Contract,Futures,Spot,Intraday_Call,Intraday_Put,Intraday_PC,ATM_IV,Vol_Chg,Vol_Tier,Delta_5m_C,Delta_5m_P,Delta_15m_C,Delta_15m_P,Delta_30m_C,Delta_30m_P,Accel_Tag
+2026-12-07 06:54,2026-12-07,G1MZ6,0.0,-25.0,81,55,0.68,21.79,0.0,MID (20-30%),0,0,,,,,⚪ โฟลว์นิ่ง/ซึม (ยังไม่เร่ง)
+2026-12-07 06:59,2026-12-07,G1MZ6,0.0,-25.0,81,55,0.68,21.79,0.0,MID (20-30%),0,0,0,0,,,⚪ โฟลว์นิ่ง/ซึม (ยังไม่เร่ง)
