@@ -1,20 +1,12 @@
 {
   "trading_day": "2026-12-07",
-<<<<<<< Updated upstream
-  "updated_th": "2026-12-08 01:37",
-=======
-  "updated_th": "2026-12-08 02:03",
->>>>>>> Stashed changes
+  "updated_th": "2026-12-08 02:37",
   "contract": "G2TZ6",
   "round_str": "รอบ 36/36 เวลา 22:10 (เข้า 22:13)",
   "dte": 1.14,
   "dte_lock": true,
   "open_spot": 3761.3,
-<<<<<<< Updated upstream
-  "spot_now": 3763.93,
-=======
-  "spot_now": 3762.11,
->>>>>>> Stashed changes
+  "spot_now": 3764.28,
   "put_wall": 3650.0,
   "call_wall": 3775.0,
   "max_pain": 3700.0,
