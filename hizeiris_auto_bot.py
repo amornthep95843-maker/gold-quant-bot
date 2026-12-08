@@ -1832,7 +1832,8 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                     // 1B. อ่านจาก SVG แรก (กราฟ Intraday Volume)
                     const svgs = Array.from(document.querySelectorAll('svg'));
                     if (svgs.length) {
-                        const svg = svgs[0];
+                        const bigSvgs = svgs.filter(s => { const r = s.getBoundingClientRect(); return r.width >= 260 && r.height >= 100; });
+                        const svg = bigSvgs.length ? bigSvgs[0] : svgs[0];
                         const rect = svg.getBoundingClientRect();
                         out.bbox = { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
 
@@ -1919,8 +1920,14 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                             }
                             return Object.values(byStrike).sort((a, b) => a[0] - b[0]);
                         };
-                        out.svg_intra_bars = extractSvgBars(svgs[0]);
-                        if (svgs.length >= 2) out.svg_oi_bars = extractSvgBars(svgs[1]);
+                        // กรองเฉพาะ <svg> กราฟจริงที่มีแท่ง Strike >= 3 แท่ง (ข้ามไอคอน SVG เล็กๆ เช่น ปุ่มเล่น/กล้อง/ลูกศร)
+                        const barCharts = [];
+                        for (const sEl of svgs) {
+                            const bList = extractSvgBars(sEl);
+                            if (bList.length >= 3) barCharts.push(bList);
+                        }
+                        if (barCharts.length >= 1) out.svg_intra_bars = barCharts[0];
+                        if (barCharts.length >= 2) out.svg_oi_bars = barCharts[1];
                     }
                     return out;
                 }""",
@@ -7233,7 +7240,13 @@ def run_quant_research_qa_gate(
     in_raw = m_in_line.group(1).strip() if m_in_line else ""
     ok11 = True
     qa11_detail = "OI/Intra Distinct OK"
-    if oi_raw and in_raw and oi_raw == in_raw:
+    if in_raw and not oi_raw:
+        ok11 = False
+        qa11_detail = "MISSING_OI_BARS"
+    elif oi_raw and not in_raw:
+        ok11 = False
+        qa11_detail = "MISSING_INTRA_BARS"
+    elif oi_raw and in_raw and oi_raw == in_raw:
         ok11 = False
         qa11_detail = "DUPLICATE OI_BARS==INTRA_BARS"
     else:
