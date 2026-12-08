@@ -11,6 +11,7 @@
   },
   {
     "date": "2026-12-08",
+<<<<<<< Updated upstream
     "flip": 2394.6,
     "morning_flip": 3724.9,
     "scale": 164.6,
@@ -18,5 +19,14 @@
     "pw": 3600.0,
     "ng_pct": 100.0,
     "iv": 37.97
+=======
+    "flip": 3769.6,
+    "morning_flip": 3724.9,
+    "scale": 164.6,
+    "cw": 3825.0,
+    "pw": 3750.0,
+    "ng_pct": 28.4,
+    "iv": 24.61
+>>>>>>> Stashed changes
   }
 ]
