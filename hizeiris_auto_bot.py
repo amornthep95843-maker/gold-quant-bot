@@ -5594,7 +5594,9 @@ def build_clean_section_messages(
         f"   • *Regime*: {cf['regime_tag']} (`Δ {cf['delta_ng_pct']:+.1f}%`) | *Flip* `{iq['gamma_flip']:,.2f}` (`ห่าง {iq['dist_flip']:+.1f}`)\n"
         f"   • *5-Pillar*: `{iq['confluence_score']:+d}/100` (`Conf {iq['confidence_pct']}%` | {iq['signal_bias']}) | {cf['flow_verdict']}\n"
         f"   • *Intraday*: `C {snap.intraday_c:,} / P {snap.intraday_p:,}` (`P/C {snap.intraday_pc:.2f}`) | *แรงเร่ง 5/15/30น.*: {cf.get('flow_5m_summary', 'กำลังสะสม 5น.')}\n"
-        f"   • *เงินเข้า Strike*: รอบนี้ `{cf['round_top_str']}` | สะสม: {cf['cum_top_str']}\n\n"
+        f"   • *เงินเข้า Strike*: รอบนี้ `{cf['round_top_str']}` | สะสม: {cf['cum_top_str']}\n"
+        f"   • *MM Anomaly (Shadow)*: {cf.get('mm_anomaly_line', '⚪ ปกติ')}\n"
+        f"   • *Magnet วิจัยแท่งยาว*: {cf.get('magnet_tg_line', '⚪ รอข้อมูล')}\n\n"
         f"2️⃣ *ความผันผวน (IV/VRP) & กลยุทธ์เด่น*:\n"
         f"   • *กรอบ 1SD*: เช้า `±{tb['range_1sd']:.2f}` -> สด `±{skew_info['live_r1']}` | *ATM IV* `{snap.atm_iv:.2f}%` (`{snap.vol_chg:+.2f}%`) | *VRP* `{iq['vrp']:+.2f}%` (`{iq['quadrant_code']}`)\n"
         f"   • *Vanna/Charm*: `-1% IV` = `{iq['vanna_crush_gc']:+.1f} GC` | Charm `{iq['charm_1h_gc']:+.1f} GC/h` | {skew_info['skew_direction']}\n"
@@ -6272,6 +6274,12 @@ def run_once():
         elif (_w15[1] - _w15[0]) >= 40:
             _f15_dir = "PUT"
     capital_flow["flow_15m_dir"] = _f15_dir
+    mm_anomaly = detect_mm_anomalies(snap, exact_calc, flow_5m_stats, capital_flow, inst_quant, prev_state, first_touch_map)
+    capital_flow["mm_anomaly_line"] = mm_anomaly["tg_line"]
+    capital_flow["mm_anomaly_code"] = mm_anomaly["code_str"]
+    mag_track = track_longest_bar_magnet(snap, exact_calc, cap, prev_state, first_touch_map, news_guard, capital_flow, today_str)
+    capital_flow["magnet_tg_line"] = mag_track["tg_line"]
+    capital_flow["magnet_sheet_tag"] = mag_track["sheet_tag"]
     signal_ledger = _update_verified_signal_ledger(prev_state, snap, exact_calc, first_touch_map, today_str)
     section_messages = synthesize_full_report_messages(snap, exact_calc, cap, CONFIG["GEMINI_API_KEY"], prev_state, round_history, first_touch_map, inst_quant, signal_ledger, macro_cot_oi, news_guard, capital_flow)
     eod_sent_contract = str(prev_state.get("eod_scorecard_sent_contract", "")) if prev_state else ""
@@ -6340,7 +6348,7 @@ def run_once():
             int(inst_quant["confluence_score"]), capital_flow["flow_mode"], capital_flow["rec_mode"],
             capital_flow["round_top_str"], capital_flow["cum_top_str"],
             macro_cot_oi.get("mm_index", ""), macro_cot_oi.get("cot_bias_code", "NEUTRAL"),
-            1 if news_guard.get("news_lock") else 0, "EOD" if (now_eod.hour == 1 and now_eod.minute <= 29) else "",
+            1 if news_guard.get("news_lock") else 0, "|".join([x for x in ["EOD" if (now_eod.hour == 1 and now_eod.minute <= 29) else "", f"ANOM:{mm_anomaly['code_str']}" if mm_anomaly["has_anomaly"] else "", mag_track["sheet_tag"]] if x]),
         ],
     )
     save_and_push_state(CONFIG["STATE_FILE"], {
@@ -6376,6 +6384,7 @@ def run_once():
         "strike_inflow_cum": capital_flow.get("strike_inflow_cum", {}),
         "net_gross_gex_pct": capital_flow.get("net_gross_gex_pct", 0.0),
         "flow_5m_log": flow_5m_log[-48:],
+        "magnet_tracker": mag_track["tracker"],
         "qa_status": qa_report["status"],
         "qa_passed": f"{qa_report['passed']}/{qa_report['total']}",
         "round_history": round_history,
@@ -6788,6 +6797,187 @@ def render_hybrid_regime_map_image(
 
 
 
+
+
+def detect_mm_anomalies(
+    snap: HizeirisSnapshot,
+    exact_calc: Dict,
+    flow_5m_stats: Dict[str, object],
+    capital_flow: Dict[str, object],
+    inst_quant: Dict[str, object],
+    prev_state: Optional[Dict],
+    first_touch_map: Dict,
+) -> Dict[str, object]:
+    """
+    [Phase 1 — Shadow Mode] AI/Quant Market Maker Anomaly & Divergence Monitor
+    ตรวจจับ 4 พฤติกรรมผิดปกติของ Market Maker แบบคณิตศาสตร์ 100% (ไม่ยุ่งออเดอร์ EA):
+      1) STEALTH_ABSORPTION: ราคาทุบลง แต่ IV นิ่ง/ยุบ + Call 15น./30น. ไหลเข้าสวน
+      2) EXHAUSTION_TURNDOWN: ราคาตึงตัวใกล้ ±2SD/±3SD + IV พีคหักหัวลง (ตัวปลดล็อกปลายหาง)
+      3) PRE_SQUEEZE_COMPRESSION: ราคาซึมแคบ แต่ IV แอบยก + โฟลว์พอกฝั่งเดียวแรง
+      4) BASIS_DIFF_SHOCK: ส่วนต่าง Futures-Spot (Diff) เปลี่ยนฉับพลัน >= 3.0 จุด
+    """
+    tb = exact_calc.get("sd_table_exact") or {}
+    spot = float(exact_calc.get("spot", 0.0))
+    open_spot = float(exact_calc.get("open_spot", spot))
+    r1 = max(float(tb.get("range_1sd", 40.0)), 15.0)
+    open_iv = float(exact_calc.get("open_iv", snap.atm_iv or 0.0))
+    live_iv = float(snap.atm_iv or 0.0)
+    delta_iv = round(live_iv - open_iv, 2)
+
+    s_hi = float(first_touch_map.get("_session_high", spot))
+    s_lo = float(first_touch_map.get("_session_low", spot))
+    day_rng = max(0.0, s_hi - s_lo)
+
+    ref_w = flow_5m_stats.get("w15") or flow_5m_stats.get("w30") or flow_5m_stats.get("w5")
+    dc, dp, dfut, div = (int(ref_w[0]), int(ref_w[1]), float(ref_w[2]), float(ref_w[3])) if ref_w else (0, 0, 0.0, 0.0)
+    net_cp = dc - dp
+
+    prev_diff = float(prev_state.get("diff", snap.diff)) if isinstance(prev_state, dict) else float(snap.diff)
+    diff_jump = round(float(snap.diff) - prev_diff, 2)
+
+    codes: List[str] = []
+    notes: List[str] = []
+
+    # 1) Stealth Absorption (ราคาลงแรง แต่ IV ไม่พุ่ง + Call ไหลสวน)
+    if (dfut <= -4.0 or (open_spot - spot) >= 0.85 * r1) and div <= 0.15 and net_cp >= 35:
+        codes.append("STEALTH_ABSORPTION")
+        notes.append(f"🟢 *Stealth Absorption* (ลงแต่ IV ยุบ `{div:+.2f}%` + Call สวน `C{dc:+d}/P{dp:+d}` -> เจ้ามือแอบรับของ)")
+
+    # 2) Exhaustion / IV Turn-Down (ราคาตึงตัวปลายหาง >= 1.75 SD + IV หักหัวลง)
+    stretch_sd = abs(spot - open_spot) / r1
+    if stretch_sd >= 1.75 and (div <= -0.25 or (spot > open_spot and net_cp <= -35) or (spot < open_spot and net_cp >= 35)):
+        codes.append("EXHAUSTION_TURNDOWN")
+        side_txt = "ด้านบน" if spot > open_spot else "ด้านล่าง"
+        notes.append(f"⚡ *Exhaustion Turn-Down* (ตึง `{stretch_sd:.2f}SD` {side_txt} + IV หักลง `{div:+.2f}%` -> แรงไล่หมดพลัง)")
+
+    # 3) Pre-Squeeze Compression (ราคาซึมแคบ แต่ IV แอบยก + โฟลว์พอกฝั่งเดียว)
+    if abs(dfut) <= 3.5 and day_rng < 0.75 * r1 and (delta_iv >= 1.5 or div >= 0.35) and abs(net_cp) >= 40:
+        codes.append("PRE_SQUEEZE_COMPRESSION")
+        dom_side = "Call" if net_cp > 0 else "Put"
+        notes.append(f"🟠 *Pre-Squeeze* (ราคาซึมแต่ IV แอบยก `Δ{delta_iv:+.1f}%` + {dom_side} พอกฝั่งเดียว -> ระวังระเบิดกรอบ)")
+
+    # 4) Basis / Diff Shock (ส่วนต่าง Fut-Spot เปลี่ยนแรง >= 3.0 จุด)
+    if abs(diff_jump) >= 3.0:
+        codes.append("BASIS_DIFF_SHOCK")
+        notes.append(f"⚠️ *Basis Shock* (Diff เปลี่ยนแรง `{diff_jump:+.1f}` จุด -> ระวังพิกัด Spot คลาดเคลื่อนชั่วคราว)")
+
+    if codes:
+        code_str = "+".join(codes)
+        tg_line = " | ".join(notes)
+        print(f"⚡ [MM Anomaly Shadow] ตรวจพบ: {code_str}")
+    else:
+        code_str = "NONE"
+        tg_line = "⚪ ปกติ (ไม่พบความขัดแย้งผิดปกติของเจ้ามือ)"
+
+    return {
+        "codes": codes,
+        "code_str": code_str,
+        "tg_line": tg_line,
+        "has_anomaly": len(codes) > 0,
+    }
+
+
+
+
+def track_longest_bar_magnet(
+    snap: HizeirisSnapshot,
+    exact_calc: Dict,
+    capture: Optional[Dict[str, object]],
+    prev_state: Optional[Dict],
+    first_touch_map: Dict,
+    news_guard: Dict,
+    capital_flow: Dict,
+    today_str: str,
+) -> Dict[str, object]:
+    """
+    [งานวิจัยเสริม] Longest-Bar Magnet Tracker:
+    ติดตามและเก็บสถิติจริงว่า "แท่ง Intraday/OI ที่ยาวที่สุด" ดึงดูดราคาวิ่งไปชนจริงกี่ %
+    โดยแยกบริบทวัน Vol สูง / วันข่าวใหญ่ / โซน Dealer vs Trader ลงฐานข้อมูล 3 เดือนอัตโนมัติ
+    """
+    spot = float(exact_calc.get("spot", 0.0))
+    diff_v = float(snap.diff or 0.0)
+    s_hi = float(first_touch_map.get("_session_high", spot))
+    s_lo = float(first_touch_map.get("_session_low", spot))
+    open_iv = float(exact_calc.get("open_iv", snap.atm_iv or 0.0))
+    live_iv = float(snap.atm_iv or 0.0)
+    delta_iv = round(live_iv - open_iv, 2)
+    has_news = bool(news_guard.get("news_lock") or ("🔴" in str(news_guard.get("today_schedule_block", ""))))
+
+    # หาแท่ง Intraday ที่ยาวที่สุดจากข้อมูลแท็บ 'คัดลอก' (ถ้าไม่มีใช้ OI ที่ยาวสุด)
+    tv_cp = (capture or {}).get("tv_copy_data") or {}
+    bars = tv_cp.get("intra_bars") or tv_cp.get("oi_bars") or []
+    best_bar = None
+    best_tot = 0
+    for k, c_v, p_v in bars:
+        tot = int(c_v) + int(p_v)
+        if tot > best_tot:
+            best_tot = tot
+            best_bar = (int(k), int(c_v), int(p_v))
+
+    # โหลดสถานะ Magnet ของวันเดียวกันจาก prev_state
+    same_day = bool(prev_state and prev_state.get("trading_day") == today_str and isinstance(prev_state.get("magnet_tracker"), dict))
+    tracker = dict(prev_state.get("magnet_tracker", {})) if same_day else {}
+
+    # อัปเดตเป้าหมายใหม่เมื่อยังไม่มีเป้าหมายของวัน หรือเจอแท่งใหม่ที่ใหญ่กว่าเดิมชัดเจน (>= 1.25x) และยังห่างจากราคา >= 8 จุด
+    if best_bar is not None:
+        k_fut, c_v, p_v = best_bar
+        t_spot = round(k_fut - diff_v, 2)
+        dist_now = round(t_spot - spot, 1)
+        dom_side = "C" if c_v >= p_v else "P"
+        old_vol = int(tracker.get("vol", 0))
+        if (not tracker or (best_tot >= max(old_vol * 1.25, 30) and abs(dist_now) >= 8.0 and tracker.get("status") != "HIT")):
+            tracker = {
+                "strike_fut": k_fut,
+                "target_spot": t_spot,
+                "side": dom_side,
+                "vol": best_tot,
+                "start_spot": round(spot, 2),
+                "start_dist": dist_now,
+                "start_iv": round(live_iv, 2),
+                "delta_iv": delta_iv,
+                "news_day": has_news,
+                "regime": str(capital_flow.get("regime_code", "TRANSITION")),
+                "status": "OPEN",
+            }
+
+    if not tracker or not tracker.get("target_spot"):
+        return {
+            "tracker": {},
+            "sheet_tag": "",
+            "tg_line": "⚪ รอข้อมูลแท่ง Option ราย Strike รอบถัดไป",
+        }
+
+    # ตรวจว่าตลอดวันราคาวิ่งไปชนแท่งยาวสุดแล้วหรือยัง (ระยะคลาดเคลื่อน ±3.0 จุด)
+    tgt_sp = float(tracker["target_spot"])
+    if tracker.get("status") != "HIT":
+        if (s_lo - 3.0) <= tgt_sp <= (s_hi + 3.0):
+            tracker["status"] = "HIT"
+            tracker["hit_time_th"] = now_th().strftime("%H:%M")
+
+    cur_dist = round(tgt_sp - spot, 1)
+    st_code = str(tracker.get("status", "OPEN"))
+    side_lbl = "Call" if tracker["side"] == "C" else "Put"
+    ctx_tags = []
+    if float(tracker.get("start_iv", 0.0)) >= 28.0 or float(tracker.get("delta_iv", 0.0)) >= 1.5:
+        ctx_tags.append("HIGH_VOL")
+    if tracker.get("news_day"):
+        ctx_tags.append("NEWS")
+    ctx_str = ",".join(ctx_tags) if ctx_tags else "NORM"
+
+    sheet_tag = f"MAG:{tracker['strike_fut']}{tracker['side']}(d{tracker['start_dist']:+.0f},IV{tracker['start_iv']:.1f},{ctx_str},{st_code})"
+    if st_code == "HIT":
+        tg_line = f"✅ *วิ่งถึงแท่งยาวสุดแล้ว!* `F:{tracker['strike_fut']} {side_lbl}` (`Spot {tgt_sp:,.1f}`, Vol `{tracker['vol']}`) เวลา `{tracker.get('hit_time_th', '-')}` น. [{ctx_str}]"
+    else:
+        tg_line = f"⏳ เป้าแท่งยาวสุด `F:{tracker['strike_fut']} {side_lbl}` (`Spot {tgt_sp:,.1f}`, ห่าง `{cur_dist:+.1f}` จุด, Vol `{tracker['vol']}`) [{ctx_str}]"
+
+    print(f"🧲 [Magnet Tracker] {sheet_tag}")
+    return {
+        "tracker": tracker,
+        "sheet_tag": sheet_tag,
+        "tg_line": tg_line,
+    }
+
+
 def run_quant_research_qa_gate(
     snap: HizeirisSnapshot,
     exact_calc: Dict,
@@ -7160,9 +7350,9 @@ def _compute_next_sleep_seconds(now: datetime) -> Tuple[int, str]:
       (หลังข้อมูลรอบ :00, :15, :30, :45 เข้าเว็บ Hizeiris ตอน +2.1 นาทีเสร็จเรียบร้อย)
     - ช่วงเวลาอื่นๆ: อัปเดตทุก 30 นาที ที่นาที :04 และ :34
     """
-    if now.hour == 6 and now.minute < 26:
-        target_sec = (28 - now.minute) * 60 - now.second
-        return max(target_sec, 120), "ซิงค์ราคาเปิดเช้า 06:28 น."
+    if now.hour == 6 and now.minute < 29:
+        target_sec = (31 - now.minute) * 60 - now.second
+        return max(target_sec, 120), "ซิงค์ราคาเปิดเช้า & ปลดล็อก EA 06:31 น."
 
     is_peak_15m = (19 <= now.hour < 23) or (now.hour == 23 and now.minute < 2)
     if is_peak_15m:
