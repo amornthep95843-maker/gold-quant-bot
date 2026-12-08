@@ -1797,6 +1797,8 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
         "iv_call_wing_settle": 0.0,
         "y_pct_top": 0.0,
         "y_pct_bot": 0.0,
+        "svg_intra_bars": [],
+        "svg_oi_bars": [],
     }
     chart_bbox = None
     for frame in page.frames:
@@ -1807,7 +1809,8 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                         pillars: [], y_pcts: [], pw: 0, cw: 0, mp: 0,
                         green_pts: [], red_pts: [],
                         chartjs_live: [], chartjs_settle: [],
-                        bbox: null
+                        bbox: null,
+                        svg_intra_bars: [], svg_oi_bars: []
                     };
 
                     // 1A. ตรวจ Chart.js บน canvas หากเว็บใช้ Chart.js
@@ -1881,6 +1884,43 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                                 }
                             }
                         }
+                        // 1C. ดึงแท่ง (strike, call, put) ตรงจากกราฟ SVG ทั้ง 2 อัน (svgs[0]=Intraday, svgs[1]=Open Interest)
+                        const extractSvgBars = (svgEl) => {
+                            if (!svgEl) return [];
+                            const tNodes = Array.from(svgEl.querySelectorAll('text')).map(t => ({
+                                txt: (t.textContent || '').trim(),
+                                x: parseFloat(t.getAttribute('x') || '0'),
+                                y: parseFloat(t.getAttribute('y') || '0')
+                            }));
+                            let maxY = 0;
+                            for (const it of tNodes) { if (it.y > maxY) maxY = it.y; }
+                            const xTicks = [];
+                            for (const it of tNodes) {
+                                if (/^[2-5][0-9]{3}$/.test(it.txt) && it.y >= maxY - 55) {
+                                    xTicks.push({ k: parseInt(it.txt, 10), x: it.x });
+                                }
+                            }
+                            xTicks.sort((a, b) => a.x - b.x);
+                            if (xTicks.length < 2) return [];
+                            const firstT = xTicks[0], lastT = xTicks[xTicks.length - 1];
+                            if (lastT.k <= firstT.k || Math.abs(lastT.x - firstT.x) < 20) return [];
+                            const pxPerPt = (lastT.x - firstT.x) / (lastT.k - firstT.k);
+                            const byStrike = {};
+                            for (const it of tNodes) {
+                                const mp = it.txt.match(/^([0-9]{1,4})\/([0-9]{1,4})$/);
+                                if (!mp) continue;
+                                const putV = parseInt(mp[1], 10);
+                                const callV = parseInt(mp[2], 10);
+                                if (putV === 0 && callV === 0) continue;
+                                const estK = firstT.k + (it.x - firstT.x) / pxPerPt;
+                                const k = Math.round(estK / 5) * 5;
+                                if (k < 1500 || k > 9000) continue;
+                                byStrike[k] = [k, callV, putV];
+                            }
+                            return Object.values(byStrike).sort((a, b) => a[0] - b[0]);
+                        };
+                        out.svg_intra_bars = extractSvgBars(svgs[0]);
+                        if (svgs.length >= 2) out.svg_oi_bars = extractSvgBars(svgs[1]);
                     }
                     return out;
                 }""",
@@ -1897,6 +1937,10 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                     result["max_pain_chart"] = float(data["mp"])
                 if data.get("bbox"):
                     chart_bbox = data["bbox"]
+                if data.get("svg_intra_bars"):
+                    result["svg_intra_bars"] = [tuple(int(v) for v in row) for row in data["svg_intra_bars"] if len(row) == 3]
+                if data.get("svg_oi_bars"):
+                    result["svg_oi_bars"] = [tuple(int(v) for v in row) for row in data["svg_oi_bars"] if len(row) == 3]
 
                 # ลำดับ 1A: Chart.js datasets จริง
                 cj_live = data.get("chartjs_live") or []
@@ -2379,7 +2423,13 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
         svg_metrics = _extract_realtime_chart_svg_metrics(page, shot_path=shot_cme_vol, atm_iv_ref=_tmp_atm, vol_settle_ref=round(_tmp_atm - _tmp_vchg, 2) if _tmp_atm > 0 else 0.0)
         print(f"✅ แคปภาพที่ 2 (แท็บ CME · Vol รอบปัจจุบัน, ดึงหัวเสา SVG จริง {len(svg_metrics.get('pillars', []))} เสา) สำเร็จ!")
         _tmp_fut_ref = _parse_float(r"(?:Fut|Futures)\s*([2-5],?[0-9]{3}\.?[0-9]*)", text_main, 0.0)
-        tv_copy_data = _scrape_hizeiris_copy_tab(page, center_fut=_tmp_fut_ref)
+        _m_ic = re.search(r"Intraday\s+C\s*([0-9,]+)\s*[·•]?\s*P\s*([0-9,]+)", text_main, re.IGNORECASE)
+        _m_oc = re.search(r"Open Interest\s+C\s*([0-9,]+)\s*[·•]?\s*P\s*([0-9,]+)", text_main, re.IGNORECASE)
+        _ref_totals = {
+            "intra_max": max(int(_m_ic.group(1).replace(",", "")), int(_m_ic.group(2).replace(",", ""))) if _m_ic else 0,
+            "oi_max": max(int(_m_oc.group(1).replace(",", "")), int(_m_oc.group(2).replace(",", ""))) if _m_oc else 0,
+        }
+        tv_copy_data = _scrape_hizeiris_copy_tab(page, center_fut=_tmp_fut_ref, svg_metrics=svg_metrics, ref_totals=_ref_totals)
 
         if _click_tab_button_in_frames(page, ["OI", "ทุกสัญญา"]):
             page.wait_for_timeout(2200)
@@ -2464,70 +2514,129 @@ def _parse_hizeiris_tv_copy_box(raw_txt: str, center_fut: float = 0.0, max_rows:
     return dlt_str, rows
 
 
-def _scrape_hizeiris_copy_tab(page, center_fut: float = 0.0) -> Dict[str, object]:
-    """คลิกแท็บ 'คัดลอก' บน Hizeiris แล้วสลับดึงทั้ง Intraday Volume, Open Interest และเส้น Vol Smile (VOLN/VOLS)"""
-    out = {"dlt": "", "voln": "", "vols": "", "intra_bars": [], "oi_bars": []}
+def _scrape_hizeiris_copy_tab(
+    page,
+    center_fut: float = 0.0,
+    svg_metrics: Optional[Dict[str, object]] = None,
+    ref_totals: Optional[Dict[str, int]] = None,
+) -> Dict[str, object]:
+    """คลิกแท็บ 'คัดลอก' บน Hizeiris แล้วสลับดึงเฉพาะ <select> ที่มองเห็นจริง + Self-Heal ด้วย SVG กราฟ G2TZ6 หากพบข้อมูลซ้ำ/ข้ามสัญญา"""
+    out = {"dlt": "", "voln": "", "vols": "", "intra_bars": [], "oi_bars": [], "source": "copy_tab"}
+    svg_m = svg_metrics or {}
+    svg_intra = list(svg_m.get("svg_intra_bars") or [])
+    svg_oi = list(svg_m.get("svg_oi_bars") or [])
+    totals = ref_totals or {}
     try:
-        if not _click_tab_button_in_frames(page, ["คัดลอก"]):
-            return out
-        page.wait_for_timeout(1000)
+        if _click_tab_button_in_frames(page, ["คัดลอก"]):
+            page.wait_for_timeout(1000)
 
-        def _select_and_read(option_label: str) -> str:
-            for frame in page.frames:
-                try:
-                    val = frame.locator("body").evaluate(
-                        """(body, optLabel) => {
-                            const sels = Array.from(document.querySelectorAll('select'));
-                            for (const s of sels) {
-                                const opts = Array.from(s.options || []);
-                                const hit = opts.find(o => (o.text || '').includes(optLabel));
-                                if (hit) {
-                                    s.selectedIndex = opts.indexOf(hit);
-                                    s.value = hit.value;
-                                    s.dispatchEvent(new Event('input', {bubbles: true}));
-                                    s.dispatchEvent(new Event('change', {bubbles: true}));
-                                    return 'SELECTED';
+            def _select_and_read(option_label: str) -> str:
+                for frame in page.frames:
+                    try:
+                        val = frame.locator("body").evaluate(
+                            """(body, optLabel) => {
+                                const isVis = (el) => {
+                                    if (!el) return false;
+                                    const r = el.getBoundingClientRect();
+                                    const cs = window.getComputedStyle(el);
+                                    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
+                                };
+                                // เลือกเฉพาะ <select> ที่มองเห็นได้จริงบนแท็บ 'คัดลอก' (กันพลาดไปกด <select> ที่ซ่อนอยู่ในหน้ากราฟหลัก)
+                                const visSels = Array.from(document.querySelectorAll('select')).filter(isVis);
+                                for (const s of visSels) {
+                                    const opts = Array.from(s.options || []);
+                                    const hit = opts.find(o => (o.text || '').includes(optLabel));
+                                    if (hit) {
+                                        s.selectedIndex = opts.indexOf(hit);
+                                        s.value = hit.value;
+                                        s.dispatchEvent(new Event('input', {bubbles: true}));
+                                        s.dispatchEvent(new Event('change', {bubbles: true}));
+                                        return 'SELECTED';
+                                    }
                                 }
-                            }
-                            return '';
-                        }""",
-                        option_label,
-                        timeout=2500,
-                    )
-                    if val == "SELECTED":
-                        page.wait_for_timeout(800)
-                        txt = frame.locator("body").evaluate(
-                            """body => {
-                                const tas = Array.from(document.querySelectorAll('textarea'));
-                                for (const ta of tas) {
-                                    if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
+                                // สำรอง: หากแท็บคัดลอกใช้ปุ่ม/แท็บกดสลับ
+                                const visBtns = Array.from(document.querySelectorAll('button, [role="tab"], label')).filter(isVis);
+                                for (const b of visBtns) {
+                                    if ((b.innerText || b.textContent || '').includes(optLabel)) {
+                                        b.click();
+                                        return 'SELECTED';
+                                    }
                                 }
                                 return '';
                             }""",
+                            option_label,
                             timeout=2500,
                         )
-                        if txt:
-                            return str(txt)
-                except Exception:
-                    continue
-            return ""
+                        if val == "SELECTED":
+                            page.wait_for_timeout(900)
+                            txt = frame.locator("body").evaluate(
+                                """body => {
+                                    const isVis = (el) => {
+                                        if (!el) return false;
+                                        const r = el.getBoundingClientRect();
+                                        return r.width > 0 && r.height > 0;
+                                    };
+                                    const tas = Array.from(document.querySelectorAll('textarea'));
+                                    for (const ta of tas.filter(isVis)) {
+                                        if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
+                                    }
+                                    for (const ta of tas) {
+                                        if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
+                                    }
+                                    return '';
+                                }""",
+                                timeout=2500,
+                            )
+                            if txt:
+                                return str(txt)
+                    except Exception:
+                        continue
+                return ""
 
-        raw_intra = _select_and_read("Intraday Volume")
-        dlt_i, bars_i = _parse_hizeiris_tv_copy_box(raw_intra, center_fut)
-        raw_oi = _select_and_read("Open Interest")
-        dlt_o, bars_o = _parse_hizeiris_tv_copy_box(raw_oi, center_fut)
+            raw_intra = _select_and_read("Intraday Volume")
+            dlt_i, bars_i = _parse_hizeiris_tv_copy_box(raw_intra, center_fut)
+            raw_oi = _select_and_read("Open Interest")
+            dlt_o, bars_o = _parse_hizeiris_tv_copy_box(raw_oi, center_fut)
 
-        out["dlt"] = dlt_i or dlt_o
-        _mv_src = raw_intra or raw_oi or ""
-        _m_vn = re.search(r"VOLN=([^;\r\n]+)", _mv_src)
-        _m_vs = re.search(r"VOLS=([^;\r\n]+)", _mv_src)
-        out["voln"] = _m_vn.group(1).strip() if _m_vn else ""
-        out["vols"] = _m_vs.group(1).strip() if _m_vs else ""
-        out["intra_bars"] = bars_i
-        out["oi_bars"] = bars_o
-        print(f"📊 ดึงแท็บ 'คัดลอก' Hizeiris สำเร็จ: Intraday {len(bars_i)} strikes | OI {len(bars_o)} strikes | DLT={'OK' if out['dlt'] else '-'}")
+            out["dlt"] = dlt_i or dlt_o
+            _mv_src = raw_intra or raw_oi or ""
+            _m_vn = re.search(r"VOLN=([^;\r\n]+)", _mv_src)
+            _m_vs = re.search(r"VOLS=([^;\r\n]+)", _mv_src)
+            out["voln"] = _m_vn.group(1).strip() if _m_vn else ""
+            out["vols"] = _m_vs.group(1).strip() if _m_vs else ""
+
+            # Self-Heal Parity Check: กันบั๊กแท่ง OI ซ้ำกับ Intraday หรือดึงข้ามสัญญา (เช่น C1051 หลุดเข้าสัญญารายวัน)
+            dup_bug = bool(bars_i and bars_o and bars_i == bars_o)
+            intra_max_ref = int(totals.get("intra_max", 0))
+            oi_max_ref = int(totals.get("oi_max", 0))
+            intra_leak = bool(bars_i and intra_max_ref > 0 and max(max(c, p) for _, c, p in bars_i) > intra_max_ref * 1.15 + 10)
+            oi_leak = bool(bars_o and oi_max_ref > 0 and max(max(c, p) for _, c, p in bars_o) > oi_max_ref * 1.15 + 10)
+
+            if (dup_bug or intra_leak or not bars_i) and svg_intra:
+                print(f"🛡️ [Copy-Tab Self-Heal] แทนที่ Intraday Bars ด้วยหัวเสา SVG จริงของสัญญารอบปัจจุบัน ({len(svg_intra)} strikes | dup={dup_bug}, leak={intra_leak})")
+                bars_i = svg_intra
+                out["source"] = "svg_heal"
+            if (dup_bug or oi_leak or not bars_o) and svg_oi:
+                print(f"🛡️ [Copy-Tab Self-Heal] แทนที่ OI Bars ด้วยหัวเสา SVG จริงของสัญญารอบปัจจุบัน ({len(svg_oi)} strikes | dup={dup_bug}, leak={oi_leak})")
+                bars_o = svg_oi
+                out["source"] = "svg_heal"
+            elif dup_bug and not svg_oi:
+                bars_o = []
+                out["source"] = "dedup_cleared"
+
+            out["intra_bars"] = bars_i
+            out["oi_bars"] = bars_o
+            print(f"📊 ดึงแท็บ 'คัดลอก' Hizeiris สำเร็จ: Intraday {len(bars_i)} strikes | OI {len(bars_o)} strikes | DLT={'OK' if out['dlt'] else '-'} | src={out['source']}")
+        else:
+            out["intra_bars"] = svg_intra
+            out["oi_bars"] = svg_oi
+            out["source"] = "svg_only"
     except Exception as e_cp:
         print(f"⚠️ ข้ามแท็บ 'คัดลอก' ชั่วคราว: {e_cp}")
+        if not out["intra_bars"] and svg_intra:
+            out["intra_bars"] = svg_intra
+        if not out["oi_bars"] and svg_oi:
+            out["oi_bars"] = svg_oi
     return out
 
 
@@ -6318,10 +6427,15 @@ def run_once():
     # 2) เขียนไฟล์สัญญาณ MT5 ก่อนตรวจ QA (เพื่อให้ QA สแกน ±3SD และ DTE_LOCK ได้จริงก่อนส่ง)
     write_mt5_signal_files(snap, exact_calc, first_touch_map, today_str, macro_cot_oi, news_guard, capital_flow, inst_quant, cap)
 
-    # 3) รันระบบตรวจสอบคุณภาพ 10 ด่าน (Runtime Quant QA Guard) — หากด่านวิกฤตไม่ผ่านจะล็อก MT5 อัตโนมัติทันที
+    # 3) รันระบบตรวจสอบคุณภาพ 11 ด่าน (Runtime Quant QA Guard) — หากด่านวิกฤตไม่ผ่านจะล็อก MT5 อัตโนมัติทันที
     qa_report = run_quant_research_qa_gate(
         snap, exact_calc, first_touch_map, inst_quant, capital_flow, section_messages, closing_photos
     )
+    if os.path.exists("mt5_signal.txt"):
+        try:
+            _push_mt5_signal_to_webhook(open("mt5_signal.txt", "r", encoding="utf-8").read(), label="FullRound")
+        except Exception:
+            pass
     if len(section_messages) >= 2:
         section_messages[1] = section_messages[1] + "\n" + str(qa_report["badge"])
 
@@ -6981,6 +7095,29 @@ def track_longest_bar_magnet(
     }
 
 
+def _push_mt5_signal_to_webhook(signal_txt: str, label: str = "Round") -> bool:
+    """ส่ง mt5_signal.txt เข้า Google Apps Script Webhook แบบ Zero-Cache เพื่อให้ MT5 ดึงได้ใน 15 วินาที"""
+    if CONFIG.get("DRY_RUN") or not signal_txt or len(signal_txt) < 30:
+        return False
+    hook_url = str(os.environ.get("GDRIVE_WEBHOOK_URL", "") or CONFIG.get("GDRIVE_WEBHOOK_URL", "")).strip()
+    if not hook_url.startswith("http"):
+        return False
+    try:
+        r = requests.post(
+            hook_url,
+            json={"action": "set_signal", "signal_txt": signal_txt},
+            timeout=10,
+            allow_redirects=True,
+        )
+        if r.status_code == 200:
+            print(f"⚡ [Real-Time Signal Bridge ({label})] อัปเดต mt5_signal.txt เข้า Webhook สำเร็จ ({len(signal_txt):,}B, Cache=0s)")
+            return True
+        print(f"⚠️ [Real-Time Signal Bridge ({label})] HTTP {r.status_code}")
+    except Exception as e_wh:
+        print(f"⚠️ [Real-Time Signal Bridge ({label})] ข้ามชั่วคราว: {e_wh}")
+    return False
+
+
 def run_quant_research_qa_gate(
     snap: HizeirisSnapshot,
     exact_calc: Dict,
@@ -6992,7 +7129,7 @@ def run_quant_research_qa_gate(
     mt5_txt_path: str = "mt5_signal.txt",
 ) -> Dict[str, object]:
     """
-    ระบบตรวจสอบคุณภาพเชิงปริมาณอัตโนมัติในตัวบอท (10-Point Runtime Quant QA Guard)
+    ระบบตรวจสอบคุณภาพเชิงปริมาณอัตโนมัติในตัวบอท (11-Point Runtime Quant QA Guard)
     ตรวจครบทุกกฎงานวิจัยก่อนส่งคำสั่งเข้า MT5 และรายงานผล QA ลง Telegram + Log ทุกรอบ:
       QA-01: ตรวจราคาทองคำแท้ (กันดึงหน้า CL น้ำมันพลาด)
       QA-02: ตรวจความตรงกันของราคาเปิด Open Fut / Open Spot / Diff และลำดับ 1SD < 2SD < 3SD
@@ -7004,6 +7141,7 @@ def run_quant_research_qa_gate(
       QA-08: ตรวจความบริสุทธิ์ 100% Pure Quant (ห้ามมีคำ Retail TA หรือ Portfolio/Kelly Sizing)
       QA-09: ตรวจความสมบูรณ์ของไฟล์ภาพกราฟที่สร้างในรอบนี้
       QA-10: ตรวจความพร้อมของฐานข้อมูล 3 เดือน (quant_data CSV & regime_map_history.json)
+      QA-11: ตรวจความแยกขาดของแท่ง OI vs Intraday และขอบเขตสัญญารอบปัจจุบัน (กันแท่งซ้ำ/ข้ามสัญญา)
     """
     checks: List[Tuple[str, bool, bool, str]] = []  # (code, passed, is_critical, detail)
 
@@ -7087,6 +7225,39 @@ def run_quant_research_qa_gate(
     # QA-10: 3-Month Database & History persistence ready
     ok10 = os.path.isdir("quant_data") and os.path.exists(os.path.join("quant_data", "regime_map_history.json"))
     checks.append(("QA-10", ok10, False, "quant_data ready"))
+
+    # QA-11: OI vs Intraday Distinctness & Active-Contract Parity Guard
+    m_oi_line = re.search(r"^OI_BARS=(.*)$", mt5_body, re.MULTILINE)
+    m_in_line = re.search(r"^INTRA_BARS=(.*)$", mt5_body, re.MULTILINE)
+    oi_raw = m_oi_line.group(1).strip() if m_oi_line else ""
+    in_raw = m_in_line.group(1).strip() if m_in_line else ""
+    ok11 = True
+    qa11_detail = "OI/Intra Distinct OK"
+    if oi_raw and in_raw and oi_raw == in_raw:
+        ok11 = False
+        qa11_detail = "DUPLICATE OI_BARS==INTRA_BARS"
+    else:
+        def _max_bar_val(raw_s: str) -> int:
+            mx = 0
+            for item in raw_s.split("|"):
+                parts = item.split(",")
+                if len(parts) == 3:
+                    try:
+                        mx = max(mx, int(parts[1]), int(parts[2]))
+                    except Exception:
+                        pass
+            return mx
+        in_mx = _max_bar_val(in_raw) if in_raw else 0
+        oi_mx = _max_bar_val(oi_raw) if oi_raw else 0
+        in_cap = max(int(snap.intraday_c or 0), int(snap.intraday_p or 0))
+        oi_cap = max(int(snap.oi_c or 0), int(snap.oi_p or 0))
+        if in_mx > 0 and in_cap > 0 and in_mx > in_cap * 1.15 + 10:
+            ok11 = False
+            qa11_detail = f"INTRA_LEAK max={in_mx}>cap={in_cap}"
+        elif oi_mx > 0 and oi_cap > 0 and oi_mx > oi_cap * 1.15 + 10:
+            ok11 = False
+            qa11_detail = f"OI_LEAK max={oi_mx}>cap={oi_cap}"
+    checks.append(("QA-11", ok11, False, qa11_detail))
 
     passed_cnt = sum(1 for _, p, _, _ in checks if p)
     total_cnt = len(checks)
@@ -7278,6 +7449,7 @@ def collect_5m_call_put_probe() -> None:
             _click_tab_button_in_frames(page, ["CME", "Vol"])
             page.wait_for_timeout(1800)
             txt = _extract_frame_texts_and_inputs(page)
+            svg_p5 = _extract_realtime_chart_svg_metrics(page)
             ctx.close()
             browser.close()
 
@@ -7324,6 +7496,36 @@ def collect_5m_call_put_probe() -> None:
             ],
         )
         print(f"📡 [5m Background Probe {entry['hm']} น.] เก็บ Call={ic:,} / Put={ip:,} (Fut {fut_v:,.1f}, IV {iv_v:.2f}%) | สะสม {len(flow_log)} จุด")
+        # อัปเดต mt5_signal.txt รอบ 5 นาทีแบบเงียบ (ไม่สแปม Telegram) แล้วยิงเข้า Real-Time Webhook ทันที
+        if os.path.exists("mt5_signal.txt"):
+            try:
+                sig_body = open("mt5_signal.txt", "r", encoding="utf-8").read()
+                dte_5m = _parse_float(r"DTE\s*([0-9]+\.?[0-9]*)", txt, 0.0)
+                open_iv_ref = float(prev_state.get("open_iv", 0.0))
+                def _rep_key(body_s: str, key: str, val: str) -> str:
+                    if re.search(rf"^{key}=.*$", body_s, re.MULTILINE):
+                        return re.sub(rf"^{key}=.*$", f"{key}={val}", body_s, flags=re.MULTILINE)
+                    return body_s + f"\n{key}={val}"
+                sig_body = _rep_key(sig_body, "UPDATED_TH", cur.strftime("%Y-%m-%d %H:%M:%S"))
+                if dte_5m > 0.0:
+                    sig_body = _rep_key(sig_body, "DTE", f"{dte_5m:.2f}")
+                if iv_v > 5.0:
+                    sig_body = _rep_key(sig_body, "LIVE_IV", f"{iv_v:.2f}")
+                    if open_iv_ref > 5.0:
+                        sig_body = _rep_key(sig_body, "DELTA_IV", f"{round(iv_v - open_iv_ref, 2):.2f}")
+                sig_body = _rep_key(sig_body, "INTRA_CALL", str(ic))
+                sig_body = _rep_key(sig_body, "INTRA_PUT", str(ip))
+                _s5_in = list((svg_p5 or {}).get("svg_intra_bars") or [])
+                _s5_oi = list((svg_p5 or {}).get("svg_oi_bars") or [])
+                if _s5_in and _s5_in != _s5_oi:
+                    sig_body = _rep_key(sig_body, "INTRA_BARS", "|".join(f"{k},{c},{p}" for k, c, p in _s5_in))
+                if _s5_oi and _s5_oi != _s5_in:
+                    sig_body = _rep_key(sig_body, "OI_BARS", "|".join(f"{k},{c},{p}" for k, c, p in _s5_oi))
+                with open("mt5_signal.txt", "w", encoding="utf-8") as f_sig5:
+                    f_sig5.write(sig_body)
+                _push_mt5_signal_to_webhook(sig_body, label=f"5m-{entry['hm']}")
+            except Exception as e_s5:
+                print(f"⚠️ [5m Signal Sync] ข้ามชั่วคราว: {e_s5}")
     except Exception as e_p5:
         print(f"⚠️ [5m Probe] ข้ามรอบเงียบชั่วคราว: {e_p5}")
 
