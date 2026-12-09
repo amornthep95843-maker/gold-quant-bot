@@ -1,5 +1,9 @@
 TRADING_DAY=2026-12-09
+<<<<<<< Updated upstream
 UPDATED_TH=2026-12-09 07:04
+=======
+UPDATED_TH=2026-12-09 07:07
+>>>>>>> Stashed changes
 CONTRACT=G2WZ6
 ROUND_STR=รอบ 84/84 เวลา 07:00 (เข้า 07:02)
 DTE=0.77
@@ -25,12 +29,20 @@ OPEN_IV=25.74
 LIVE_IV=25.74
 DELTA_IV=+0.00
 VRP=+4.63
+<<<<<<< Updated upstream
 FLOW_15M_DIR=NEUTRAL
+=======
+FLOW_15M_DIR=CALL
+>>>>>>> Stashed changes
 SCORE_5PILLAR=-26
 INTRA_CALL=797
 INTRA_PUT=1082
 OPEN_SPOT=3759.10
+<<<<<<< Updated upstream
 SPOT_NOW=3754.14
+=======
+SPOT_NOW=3755.40
+>>>>>>> Stashed changes
 PUT_WALL=3725.00
 CALL_WALL=3800.00
 MAX_PAIN=3725.00
