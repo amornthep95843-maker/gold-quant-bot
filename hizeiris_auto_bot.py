@@ -2454,9 +2454,9 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
         shot_cot = ""
         try:
             if _click_tab_button_in_frames(page, ["COT"]):
-                page.wait_for_timeout(2200)
+                page.wait_for_timeout(3200)
                 _ensure_gc_gold_selected(page)
-                page.wait_for_timeout(1200)
+                page.wait_for_timeout(1800)
                 _expand_iframes_for_full_charts(page)
                 _tmp_cot_path = f"/tmp/hizeiris_7_cot_weekly_{now_th().strftime('%H%M%S')}.png"
                 page.screenshot(path=_tmp_cot_path, full_page=False, timeout=15000)
@@ -4507,39 +4507,52 @@ def parse_macro_oi_and_cot(
             res["has_oi_all"] = True
 
     t_cot = str(text_cot or "")
-    if t_cot and ("กองทุน" in t_cot or "ผู้ผลิต" in t_cot or "สวอปดีลเลอร์" in t_cot):
-        m_dt = re.search(r"ข้อมูล\s*([0-9]{1,2}/[0-9]{1,2}/[0-9]{2,4})", t_cot)
+    if t_cot and any(k in t_cot for k in ("กองทุน", "ผู้ผลิต", "สวอปดีลเลอร์", "Managed Money", "Producer", "Swap")):
+        m_dt = re.search(r"(?:ข้อมูล|As\s+of|Report\s+Date)\s*[:\-]?\s*([0-9]{1,4}[/\-][0-9]{1,2}[/\-][0-9]{2,4})", t_cot, re.IGNORECASE)
         if m_dt:
             res["cot_date"] = m_dt.group(1)
-        m_oi_tot = re.search(r"OI\s+([0-9,]+\s*\([+\-−][0-9,]+\))", t_cot)
+        m_oi_tot = re.search(r"OI\s+([0-9,]+\s*\([+\-−]?[0-9,]+\))", t_cot)
         if m_oi_tot:
             res["cot_oi"] = m_oi_tot.group(1).replace("−", "-")
 
-        # Parse group rows: label ... net (+102,942) chg (-9,399) %oi (25.2) index (24)
+        # Parse group rows robustly: supports optional +/-, % after %OI, and /100 or % on Index (0-100)
         def _parse_cot_row(label_pat: str) -> Tuple[str, str, Optional[int]]:
             m_r = re.search(
-                label_pat + r".*?([+\-−][0-9,]+)\s+([+\-−][0-9,]+)\s+[+\-−]?[0-9.]+\s+([0-9]{1,3})",
-                t_cot, re.S
+                label_pat + r".{0,140}?([+\-−]?[0-9]{1,3}(?:,[0-9]{3})+|[+\-−][0-9,]+)\s+([+\-−]?[0-9,]+)\s+[+\-−]?[0-9.]+%?\s+([0-9]{1,3})(?:/100|%)?",
+                t_cot, re.S | re.IGNORECASE
             )
             if m_r:
-                return m_r.group(1).replace("−", "-"), m_r.group(2).replace("−", "-"), int(m_r.group(3))
+                idx_v = int(m_r.group(3))
+                if 0 <= idx_v <= 100:
+                    return m_r.group(1).replace("−", "-"), m_r.group(2).replace("−", "-"), idx_v
             return "", "", None
 
-        mm_n, mm_c, mm_i = _parse_cot_row(r"กองทุน(?!สุทธิ|\s*ย้อนหลัง)")
+        mm_n, mm_c, mm_i = _parse_cot_row(r"(?:กองทุน(?!สุทธิ|\s*ย้อนหลัง)|Managed\s*Money)")
         if mm_i is None:
-            m_mm_hdr = re.search(r"กองทุนสุทธิ\s*([+\-−][0-9,]+)\s*\(([+\-−][0-9,]+)\).*?Index\s*กองทุน\s*([0-9]{1,3})", t_cot, re.S)
+            m_mm_hdr = re.search(
+                r"(?:กองทุนสุทธิ|Managed\s*Money\s*Net)\s*[:\-]?\s*([+\-−]?[0-9,]+)\s*\(([+\-−]?[0-9,]+)\).{0,180}?(?:Index|Idx)\s*(?:กองทุน|MM|COT)?\s*[:=]?\s*([0-9]{1,3})",
+                t_cot, re.S | re.IGNORECASE
+            )
             if m_mm_hdr:
-                mm_n, mm_c, mm_i = m_mm_hdr.group(1).replace("−", "-"), m_mm_hdr.group(2).replace("−", "-"), int(m_mm_hdr.group(3))
+                idx_v = int(m_mm_hdr.group(3))
+                if 0 <= idx_v <= 100:
+                    mm_n, mm_c, mm_i = m_mm_hdr.group(1).replace("−", "-"), m_mm_hdr.group(2).replace("−", "-"), idx_v
+        if mm_i is None:
+            m_idx_only = re.search(r"(?:Index\s*กองทุน|COT\s*Index|MM\s*Index)\s*[:=]?\s*([0-9]{1,3})(?:/100|%)?", t_cot, re.IGNORECASE)
+            if m_idx_only:
+                idx_v = int(m_idx_only.group(1))
+                if 0 <= idx_v <= 100:
+                    mm_i = idx_v
         if mm_i is not None:
             res["mm_net"], res["mm_chg"], res["mm_index"] = mm_n, mm_c, mm_i
             res["has_cot"] = True
 
-        pr_n, pr_c, pr_i = _parse_cot_row(r"ผู้ผลิต/ผู้ค้า")
+        pr_n, pr_c, pr_i = _parse_cot_row(r"(?:ผู้ผลิต/ผู้ค้า|ผู้ผลิต|Producer(?:/Merchant)?)")
         if pr_i is not None:
             res["prod_net"], res["prod_chg"], res["prod_index"] = pr_n, pr_c, pr_i
             res["has_cot"] = True
 
-        sw_n, sw_c, sw_i = _parse_cot_row(r"สวอปดีลเลอร์")
+        sw_n, sw_c, sw_i = _parse_cot_row(r"(?:สวอปดีลเลอร์|Swap\s*Dealers?)")
         if sw_i is not None:
             res["swap_net"], res["swap_chg"], res["swap_index"] = sw_n, sw_c, sw_i
             res["has_cot"] = True
@@ -4782,28 +4795,49 @@ def parse_and_track_strike_capital_flow(
     fut_px = max(float(snap.futures_price), float(exact_calc["spot"]))
     diff_val = float(snap.diff)
 
-    # 1) Parse 'เพิ่มมากสุดรอบนี้' table: Strike (3000-5999) +Call +Put
+    # 1) Parse 'เพิ่มมากสุดรอบนี้' table ONLY (never fallback to full page text where Y-axis strikes 3965 3995 4025 get misread as volumes!)
     round_strikes: Dict[str, Dict[str, int]] = {}
-    m_sec = re.search(r"เพิ่มมากสุดรอบนี้(.*?)(?:$|\[VIEW|\n\n\n)", t_src, re.S)
-    sec_txt = m_sec.group(1) if m_sec else t_src
-    for m_row in re.finditer(r"\b([2-5][0-9]{3})\s+([+\-]?[0-9,]+)\s+([+\-]?[0-9,]+)\b", sec_txt):
-        st_k = m_row.group(1)
-        try:
-            c_add = int(m_row.group(2).replace(",", "").replace("+", ""))
-            p_add = int(m_row.group(3).replace(",", "").replace("+", ""))
-        except Exception:
-            continue
-        if abs(int(st_k) - fut_px) <= 450 and (c_add != 0 or p_add != 0):
-            round_strikes[st_k] = {"c": c_add, "p": p_add}
+    vol_cap_sanity = max(int(snap.intraday_c or 0), int(snap.intraday_p or 0), 800) + 100
+    def _is_strike_axis_leak(st_int: int, c_val: int, p_val: int) -> bool:
+        for vv in (abs(c_val), abs(p_val)):
+            if vv >= 2000 and abs(vv - st_int) <= 250:
+                return True
+            if vv > max(vol_cap_sanity, 2500):
+                return True
+        return False
 
-    # 2) Accumulate across rounds in the same CME day & same contract
+    m_sec = re.search(r"เพิ่มมากสุดรอบนี้(.*?)(?:$|\[VIEW|\n\n\n)", t_src, re.S)
+    if m_sec:
+        sec_txt = m_sec.group(1)
+        for m_row in re.finditer(r"\b([2-5][0-9]{3})\s+([+\-−]?[0-9,]+)\s+([+\-−]?[0-9,]+)\b", sec_txt):
+            st_k = m_row.group(1)
+            st_int = int(st_k)
+            try:
+                c_add = int(m_row.group(2).replace(",", "").replace("+", "").replace("−", "-"))
+                p_add = int(m_row.group(3).replace(",", "").replace("+", "").replace("−", "-"))
+            except Exception:
+                continue
+            if _is_strike_axis_leak(st_int, c_add, p_add):
+                continue
+            if abs(st_int - fut_px) <= 450 and (c_add != 0 or p_add != 0):
+                round_strikes[st_k] = {"c": c_add, "p": p_add}
+
+    # 2) Accumulate across rounds in the same CME day & same contract (auto-purge any legacy poisoned strike-as-volume entries)
     same_day = bool(prev_state and prev_state.get("trading_day") == today_str and prev_state.get("contract_name") == snap.contract_name)
     cum_map: Dict[str, Dict[str, int]] = {}
     prev_ng_pct = 0.0
     if same_day and isinstance(prev_state.get("strike_inflow_cum"), dict):
         for k_s, v_s in prev_state["strike_inflow_cum"].items():
             if isinstance(v_s, dict):
-                cum_map[str(k_s)] = {"c": int(v_s.get("c", 0)), "p": int(v_s.get("p", 0))}
+                try:
+                    st_prev = int(k_s)
+                    c_prev = int(v_s.get("c", 0))
+                    p_prev = int(v_s.get("p", 0))
+                    if _is_strike_axis_leak(st_prev, c_prev, p_prev):
+                        continue
+                    cum_map[str(k_s)] = {"c": c_prev, "p": p_prev}
+                except Exception:
+                    continue
         prev_ng_pct = float(prev_state.get("net_gross_gex_pct", 0.0))
 
     for k_s, v_s in round_strikes.items():
@@ -4889,6 +4923,66 @@ def parse_and_track_strike_capital_flow(
     }
 
 
+def compute_yang_zhang_hv(
+    spots_seq: List[float],
+    open_spot: float,
+    periods_per_year: float,
+    fallback_rv: float,
+) -> float:
+    """
+    Yang-Zhang Volatility Estimator (คัมภีร์ความผันผวน.pdf):
+    รวมความผันผวนแบบ Overnight Gap + Close-to-Close + Rogers-Satchell Intraday Range
+    จากอนุกรมราคาจริงโดยไม่พึ่งพาอินดิเคเตอร์รายย่อย
+    """
+    pts = [float(x) for x in spots_seq if float(x) > 1000.0]
+    if len(pts) < 6:
+        return round(min(max(float(fallback_rv), 5.0), 120.0), 2)
+
+    # สร้าง micro-OHLC bars ขนาด 3 จุด เพื่อวัด Rogers-Satchell Range + Overnight/Step Gap
+    bars = []
+    step = 3
+    for i in range(0, len(pts) - step + 1, step):
+        seg = pts[i:i + step]
+        o_p, c_p = seg[0], seg[-1]
+        h_p, l_p = max(seg), min(seg)
+        bars.append((o_p, h_p, l_p, c_p))
+
+    n_bars = len(bars)
+    if n_bars < 2:
+        return round(min(max(float(fallback_rv), 5.0), 120.0), 2)
+
+    o_rets, c_rets, rs_terms = [], [], []
+    prev_c = open_spot if open_spot > 1000.0 else bars[0][0]
+    for o_p, h_p, l_p, c_p in bars:
+        if prev_c > 0 and o_p > 0 and h_p > 0 and l_p > 0 and c_p > 0:
+            o_rets.append(math.log(o_p / prev_c))
+            c_rets.append(math.log(c_p / o_p))
+            rs_val = (
+                math.log(h_p / c_p) * math.log(h_p / o_p)
+                + math.log(l_p / c_p) * math.log(l_p / o_p)
+            )
+            rs_terms.append(max(rs_val, 0.0))
+        prev_c = c_p
+
+    n = len(c_rets)
+    if n < 2:
+        return round(min(max(float(fallback_rv), 5.0), 120.0), 2)
+
+    mean_o = sum(o_rets) / n
+    mean_c = sum(c_rets) / n
+    var_o = sum((x - mean_o) ** 2 for x in o_rets) / max(n - 1, 1)
+    var_c = sum((x - mean_c) ** 2 for x in c_rets) / max(n - 1, 1)
+    var_rs = sum(rs_terms) / n
+
+    k = 0.34 / (1.34 + ((n + 1.0) / max(n - 1.0, 1.0)))
+    var_yz = max(var_o + k * var_c + (1.0 - k) * var_rs, 1e-12)
+    bars_per_year = periods_per_year / float(step)
+    rv_yz = math.sqrt(var_yz * bars_per_year) * 100.0
+    if rv_yz < 4.0:
+        rv_yz = float(fallback_rv)
+    return round(min(max(rv_yz, 5.0), 120.0), 2)
+
+
 def compute_institutional_quant_models(
     snap: HizeirisSnapshot,
     exact_calc: Dict,
@@ -4947,6 +5041,26 @@ def compute_institutional_quant_models(
         garch_var = omega + alpha * (r ** 2) + beta * garch_var
     garch_vol = round(min(max(math.sqrt(max(garch_var, 1e-12) * periods_per_year) * 100.0, 5.0), 120.0), 2)
     vrp = round(atm_iv - rv_12h, 2)
+
+    # --- A2) Realized Skewness (RS_t = RV_up - RV_dn, Vilkov 2026) & Yang-Zhang HV ---
+    rv_up_var = sum(r * r for r in log_rets if r > 0.0)
+    rv_dn_var = sum(r * r for r in log_rets if r < 0.0)
+    rv_tot_var = rv_up_var + rv_dn_var
+    rs_norm = round((rv_up_var - rv_dn_var) / max(rv_tot_var, 1e-12), 3) if rv_tot_var > 0.0 else 0.0
+    rs_norm = min(max(rs_norm, -1.0), 1.0)
+    n_lr = max(len(log_rets), 1)
+    rs_up_ann = math.sqrt(max(rv_up_var / n_lr, 0.0) * periods_per_year) * 100.0
+    rs_dn_ann = math.sqrt(max(rv_dn_var / n_lr, 0.0) * periods_per_year) * 100.0
+    rs_ann_pct = round(rs_up_ann - rs_dn_ann, 2)
+    if rs_norm >= 0.35:
+        rs_state = "🟢 UP_SKEW (โมเมนตัมขาขึ้นนำ)"
+    elif rs_norm <= -0.35:
+        rs_state = "🔴 DN_SKEW (โมเมนตัมขาลงนำ)"
+    else:
+        rs_state = "⚪ TWO_SIDED (แกว่ง 2 ทาง หนุน MeanRev)"
+
+    rv_yz = compute_yang_zhang_hv(spots_seq, open_spot, periods_per_year, rv_12h)
+    vrp_yz = round(atm_iv - rv_yz, 2)
 
     # 4-State Volatility Regime Quadrant
     is_high_iv = atm_iv >= 22.0
@@ -5265,7 +5379,17 @@ def compute_institutional_quant_models(
     f5_grid = f"÷25 ({anchor_25 - 25}/{anchor_25}/{anchor_25 + 25})"
 
     # 4 Independent Strategies (S1-S4)
-    if snap.vol_chg >= 1.0:
+    # Commodity Positive Call Skew Guard (Gold Positive Skew: The_Topography_of_Risk + OI มีอยู่จริง)
+    gold_call_skew_guard = bool(rr_25d >= 1.5 and float(snap.vol_chg or 0.0) >= 0.5 and rs_norm >= 0.30)
+    call_skew_guard_tag = (
+        "🚨 GOLD_CALL_SKEW_GUARD (ห้าม Sell สวน +1SD แบบ Blind — รอ +2SD/IBS)"
+        if gold_call_skew_guard
+        else "🟢 NORMAL_SKEW"
+    )
+
+    if gold_call_skew_guard and z_move > 0.0:
+        s1_state = "🔴 BLOCKED (+Call Skew & Up-RS ห้ามสวน +1SD)"
+    elif snap.vol_chg >= 1.0:
         s1_state = "🟡 WAIT (Vol Rising)"
     elif vrp >= 1.5 and snap.vol_chg <= 0.2 and abs(z_move) >= 0.8:
         s1_state = "🟢 ACTIVE (+VRP)"
@@ -5296,8 +5420,15 @@ def compute_institutional_quant_models(
 
     return {
         "rv_12h": rv_12h,
+        "rv_yz": rv_yz,
         "garch_vol": garch_vol,
         "vrp": vrp,
+        "vrp_yz": vrp_yz,
+        "rs_norm": rs_norm,
+        "rs_ann_pct": rs_ann_pct,
+        "rs_state": rs_state,
+        "gold_call_skew_guard": gold_call_skew_guard,
+        "call_skew_guard_tag": call_skew_guard_tag,
         "quadrant_code": quadrant_code,
         "quadrant_desc": quadrant_desc,
         "term_spread": term_spread,
@@ -5814,7 +5945,9 @@ def _build_institutional_deterministic_verdict(
         f"*5-Pillar Score `{iq['confluence_score']:+d}/100` (Conf `{iq['confidence_pct']}%`, {iq['signal_bias']})*: "
         f"โหมด `{iq['quadrant_code']}` | {iq['gex_zone']} (`Net GEX {iq['net_gex_m']:+.1f}$M`, Flip `{iq['gamma_flip']:,.2f}`) | "
         f"Vanna `-1% IV` = `{iq['vanna_crush_gc']:+.1f} GC`, Charm = `{iq['charm_1h_gc']:+.1f} GC/h` | "
-        f"`VRP {vrp_val:+.2f}%` ({vrp_read}) | `25D RR {iq['rr_25d']:+.2f}%` (`ΔSurface {iq['parallel_repricing']:+.2f}%` vs `Drift {iq['skew_drift']:+.2f}%`) | "
+        f"`VRP {vrp_val:+.2f}%` (`YZ-HV {float(iq.get('rv_yz', iq['rv_12h'])):.2f}%`, `YZ-VRP {float(iq.get('vrp_yz', vrp_val)):+.2f}%`, {vrp_read}) | "
+        f"`RS_t {float(iq.get('rs_norm', 0.0)):+.2f}` ({iq.get('rs_state', 'TWO_SIDED')}) | "
+        f"`25D RR {iq['rr_25d']:+.2f}%` ({iq.get('call_skew_guard_tag', 'NORMAL_SKEW')}, `ΔSurface {iq['parallel_repricing']:+.2f}%` vs `Drift {iq['skew_drift']:+.2f}%`) | "
         f"ภาพใหญ่: {(macro_cot_oi or {}).get('cot_bias', 'กลางกรอบ')} (เดือน {(macro_cot_oi or {}).get('monthly_contract', 'OGF')} MP {(macro_cot_oi or {}).get('monthly_max_pain', '-')}) -> "
         f"ยึดกฎ First Touch เฉพาะด่านสดใหม่และคุม SL 8 จุดตามกรอบวิจัยอย่างเคร่งครัด"
     )
@@ -6471,7 +6604,7 @@ def run_once():
             round(float(inst_quant["vanna_crush_gc"]), 1), round(float(inst_quant["charm_1h_gc"]), 1),
             int(inst_quant["confluence_score"]), capital_flow["flow_mode"], capital_flow["rec_mode"],
             capital_flow["round_top_str"], capital_flow["cum_top_str"],
-            macro_cot_oi.get("mm_index", ""), macro_cot_oi.get("cot_bias_code", "NEUTRAL"),
+            (macro_cot_oi.get("mm_index") if macro_cot_oi.get("mm_index") is not None else ""), macro_cot_oi.get("cot_bias_code", "NEUTRAL"),
             1 if news_guard.get("news_lock") else 0, "|".join([x for x in ["EOD" if (now_eod.hour == 1 and now_eod.minute <= 29) else "", f"ANOM:{mm_anomaly['code_str']}" if mm_anomaly["has_anomaly"] else "", mag_track["sheet_tag"]] if x]),
         ],
     )
@@ -7149,6 +7282,7 @@ def run_quant_research_qa_gate(
       QA-09: ตรวจความสมบูรณ์ของไฟล์ภาพกราฟที่สร้างในรอบนี้
       QA-10: ตรวจความพร้อมของฐานข้อมูล 3 เดือน (quant_data CSV & regime_map_history.json)
       QA-11: ตรวจความแยกขาดของแท่ง OI vs Intraday และขอบเขตสัญญารอบปัจจุบัน (กันแท่งซ้ำ/ข้ามสัญญา)
+      QA-12: ตรวจความสมบูรณ์ข้อมูลก่อนลงฐานข้อมูล (กัน Strike ปน Volume, ตรวจชื่อสัญญา, Vol_Chg และสถานะ COT)
     """
     checks: List[Tuple[str, bool, bool, str]] = []  # (code, passed, is_critical, detail)
 
@@ -7272,6 +7406,31 @@ def run_quant_research_qa_gate(
             qa11_detail = f"OI_LEAK max={oi_mx}>cap={oi_cap}"
     checks.append(("QA-11", ok11, False, qa11_detail))
 
+    # QA-12: Database, Strike-Volume Purity, Contract & Vol_Chg Integrity Guard
+    _rt_s = str(capital_flow.get("round_top_str", ""))
+    _ct_ok = bool(re.match(r"^[A-Z0-9]{3,10}$", str(snap.contract_name or "").strip()))
+    _strike_leak = bool(re.search(r"\b[2-5][0-9]{3}\s*\(C[+\-]?[2-5][0-9]{3}/P[+\-]?[2-5][0-9]{3}\)", _rt_s))
+    _vc_ok = (-25.0 <= float(snap.vol_chg or 0.0) <= 25.0)
+    ok12 = (not _strike_leak) and _ct_ok and _vc_ok
+    qa12_detail = (
+        f"DB/Flow OK (ct={snap.contract_name}, dIV={float(snap.vol_chg or 0.0):+.2f})"
+        if ok12 else f"DB_ISSUE leak={_strike_leak} ct={snap.contract_name} dIV={snap.vol_chg}"
+    )
+    checks.append(("QA-12", ok12, False, qa12_detail))
+
+    # QA-13: Yang-Zhang HV, Realized Skewness (RS_t) & Gold Positive Call Skew Guard Sanity
+    _yz_v = float((inst_quant or {}).get("rv_yz", 0.0))
+    _rs_v = float((inst_quant or {}).get("rs_norm", 0.0))
+    _csg_v = bool((inst_quant or {}).get("gold_call_skew_guard", False))
+    _rr_v = float((inst_quant or {}).get("rr_25d", 0.0))
+    _expected_csg = bool(_rr_v >= 1.5 and float(snap.vol_chg or 0.0) >= 0.5 and _rs_v >= 0.30)
+    ok13 = (5.0 <= _yz_v <= 120.0) and (-1.0 <= _rs_v <= 1.0) and (_csg_v == _expected_csg)
+    qa13_detail = (
+        f"YZ-HV={_yz_v:.1f}% RS={_rs_v:+.2f} CallSkewGuard={_csg_v}"
+        if ok13 else f"QUANT_MODEL_ERR yz={_yz_v} rs={_rs_v} csg={_csg_v} exp={_expected_csg}"
+    )
+    checks.append(("QA-13", ok13, False, qa13_detail))
+
     passed_cnt = sum(1 for _, p, _, _ in checks if p)
     total_cnt = len(checks)
     crit_fails = [f"{c}({d})" for c, p, crit, d in checks if (not p and crit)]
@@ -7321,10 +7480,32 @@ def _classify_vol_tier(atm_iv: float) -> str:
 
 def _log_quant_dataset_row(tab_name: str, headers: List[str], row: List[object]) -> None:
     """
-    บันทึกข้อมูลวิจัย 3 เดือน 2 ชั้นพร้อมกัน:
+    บันทึกข้อมูลวิจัย 3 เดือน 2 ชั้นพร้อมกัน + ด่าน QA-12 กรองแถวข้อมูลเสียก่อนลงฐานข้อมูลจริง:
     1) เก็บไฟล์ CSV รายเดือนสำรองไว้ในโฟลเดอร์ quant_data/ บน GitHub (อัปโหลดขึ้น Repo อัตโนมัติตอนจบทุก 15/30 นาที)
     2) ส่งเข้า Google Drive / Google Sheets ผ่าน GDRIVE_WEBHOOK_URL (ถ้าตั้งค่า Secret ไว้)
     """
+    # QA-12 Database Ingestion Guard: ป้องกันราคาผิดปกติ (Futures=0/Spot=-25) หรือ Strike ปนเป็น Volume หลุดเข้า Google Sheet
+    try:
+        if tab_name == "Flow_5m_Log" and len(row) >= 5:
+            _f_chk = float(row[3] or 0)
+            _s_chk = float(row[4] or 0)
+            if not (1500.0 <= _f_chk <= 9000.0 and 1500.0 <= _s_chk <= 9000.0):
+                print(f"🛡️ [QA-12 DB Guard] ระงับการบันทึก {tab_name} — ราคาผิดปกติ (Fut={_f_chk}, Spot={_s_chk})")
+                return
+        elif tab_name == "Quant_Rounds_EOD" and len(row) >= 26:
+            _os_chk = float(row[5] or 0)
+            _sp_chk = float(row[6] or 0)
+            if not (1500.0 <= _os_chk <= 9000.0 and 1500.0 <= _sp_chk <= 9000.0):
+                print(f"🛡️ [QA-12 DB Guard] ระงับการบันทึก {tab_name} — ราคาทองผิดปกติ (Open={_os_chk}, Spot={_sp_chk})")
+                return
+            _tc_str = str(row[24] or "")
+            if re.search(r"\b[2-5][0-9]{3}\s*\(C[+\-]?[2-5][0-9]{3}/P[+\-]?[2-5][0-9]{3}\)", _tc_str):
+                row = list(row)
+                row[24] = "รอรอบที่มีการเพิ่ม Strike เด่น (QA-12 Sanitized)"
+                print("🛡️ [QA-12 DB Guard] ตรวจพบตัวเลขแกน Strike ปนในคอลัมน์ Top_Call_Strike — ล้างค่าอัตโนมัติ")
+    except Exception as _e_dbg:
+        print(f"⚠️ [QA-12 DB Guard] ตรวจผ่านแบบปลอดภัย: {_e_dbg}")
+
     try:
         import csv
         os.makedirs("quant_data", exist_ok=True)
@@ -7475,8 +7656,20 @@ def collect_5m_call_put_probe() -> None:
             return
         ic = int(m_intra.group(1).replace(",", ""))
         ip = int(m_intra.group(2).replace(",", ""))
-        fut_v = _parse_float(r"(?:Fut|Futures)\s*([2-5],?[0-9]{3}\.[0-9]+)", txt, 0.0)
+        fut_v = _parse_float(r"(?:Fut(?:ures)?(?:\s*สด)?\s*[~≈:]?\s*|\bF\s+)([2-5],?[0-9]{3}(?:\.[0-9]+)?)", txt, 0.0)
+        if not (1500.0 <= fut_v <= 9000.0):
+            _fallback_fut = float(prev_state.get("futures_price", 0.0) or 0.0)
+            if 1500.0 <= _fallback_fut <= 9000.0:
+                fut_v = _fallback_fut
         iv_v = _parse_float(r"ATM\s*vol\s*([0-9]+\.?[0-9]*)", txt, 0.0)
+        open_iv_5m = float(prev_state.get("open_iv", 0.0) or 0.0)
+        vol_chg_5m = _parse_float(r"Vol\s*Chg\s*[:=]?\s*([+\-−]?[0-9]+\.?[0-9]*)", txt, 999.0)
+        if abs(vol_chg_5m) > 50.0:
+            vol_chg_5m = round(iv_v - open_iv_5m, 2) if (iv_v > 5.0 and open_iv_5m > 5.0) else 0.0
+        m_ct5 = re.search(r"\b(OG[A-Z0-9]{2,4}|G[0-9][A-Z][A-Z0-9]{1,3})\b", txt)
+        ct_5m = m_ct5.group(1) if m_ct5 else str(prev_state.get("contract_name", "")).strip()
+        diff_5m = float(prev_state.get("diff", 0.0) or 0.0)
+        spot_5m = round(fut_v - diff_5m, 2) if (1500.0 <= fut_v <= 9000.0) else 0.0
 
         entry = {
             "ts": round(cur.timestamp(), 1),
@@ -7489,25 +7682,30 @@ def collect_5m_call_put_probe() -> None:
         flow_log.append(entry)
         prev_state["trading_day"] = today_str
         prev_state["flow_5m_log"] = flow_log[-48:]
+        if ct_5m and not prev_state.get("contract_name"):
+            prev_state["contract_name"] = ct_5m
 
         # อัปเดตไฟล์สถานะในเครื่อง (ไม่ต้อง git push ทุก 5 นาทีเพื่อประหยัดเวลา จะ push รวมตอนจบรอบ 15/30 นาที)
         with open(CONFIG["STATE_FILE"], "w", encoding="utf-8") as f_st:
             json.dump(prev_state, f_st, ensure_ascii=False, indent=2)
         p5_stats = analyze_5m_flow_windows(flow_log, ic, ip, fut_v, iv_v, cur)
         w5, w15, w30 = p5_stats["w5"], p5_stats["w15"], p5_stats["w30"]
-        _log_quant_dataset_row(
-            "Flow_5m_Log",
-            ["Timestamp_TH", "CME_Day", "Contract", "Futures", "Spot", "Intraday_Call", "Intraday_Put", "Intraday_PC",
-             "ATM_IV", "Vol_Chg", "Vol_Tier", "Delta_5m_C", "Delta_5m_P", "Delta_15m_C", "Delta_15m_P", "Delta_30m_C", "Delta_30m_P", "Accel_Tag"],
-            [
-                cur.strftime("%Y-%m-%d %H:%M"), today_str, str(prev_state.get("contract_name", "")),
-                round(fut_v, 2), round(fut_v - float(prev_state.get("diff", 0.0)), 2),
-                ic, ip, round(ip / max(ic, 1), 2), round(iv_v, 2), 0.0, _classify_vol_tier(iv_v),
-                w5[0] if w5 else "", w5[1] if w5 else "",
-                w15[0] if w15 else "", w15[1] if w15 else "",
-                w30[0] if w30 else "", w30[1] if w30 else "", p5_stats["accel_tag"],
-            ],
-        )
+        if 1500.0 <= fut_v <= 9000.0 and 1500.0 <= spot_5m <= 9000.0:
+            _log_quant_dataset_row(
+                "Flow_5m_Log",
+                ["Timestamp_TH", "CME_Day", "Contract", "Futures", "Spot", "Intraday_Call", "Intraday_Put", "Intraday_PC",
+                 "ATM_IV", "Vol_Chg", "Vol_Tier", "Delta_5m_C", "Delta_5m_P", "Delta_15m_C", "Delta_15m_P", "Delta_30m_C", "Delta_30m_P", "Accel_Tag"],
+                [
+                    cur.strftime("%Y-%m-%d %H:%M"), today_str, ct_5m,
+                    round(fut_v, 2), spot_5m,
+                    ic, ip, round(ip / max(ic, 1), 2), round(iv_v, 2), round(vol_chg_5m, 2), _classify_vol_tier(iv_v),
+                    w5[0] if w5 else "", w5[1] if w5 else "",
+                    w15[0] if w15 else "", w15[1] if w15 else "",
+                    w30[0] if w30 else "", w30[1] if w30 else "", p5_stats["accel_tag"],
+                ],
+            )
+        else:
+            print(f"🛡️ [QA-12 5m Guard] ข้ามการบันทึก Flow_5m_Log เพราะราคาทองไม่ผ่านเกณฑ์ (Fut={fut_v}, Spot={spot_5m})")
         print(f"📡 [5m Background Probe {entry['hm']} น.] เก็บ Call={ic:,} / Put={ip:,} (Fut {fut_v:,.1f}, IV {iv_v:.2f}%) | สะสม {len(flow_log)} จุด")
         # อัปเดต mt5_signal.txt รอบ 5 นาทีแบบเงียบ (ไม่สแปม Telegram) แล้วยิงเข้า Real-Time Webhook ทันที
         if os.path.exists("mt5_signal.txt"):
