@@ -1,15 +1,15 @@
 {
   "trading_day": "2026-12-09",
-  "updated_th": "2026-12-10 00:37",
+  "updated_th": "2026-12-10 01:07",
   "contract": "G2WZ6",
-  "round_str": "รอบ 196/196",
-  "dte": 0.04,
-  "dte_lock": false,
+  "round_str": "รอบ 198/198",
+  "dte": 0.02,
+  "dte_lock": true,
   "open_spot": 3759.1,
-  "spot_now": 3781.55,
-  "put_wall": 3725.0,
+  "spot_now": 3778.6,
+  "put_wall": 3765.0,
   "call_wall": 3800.0,
-  "max_pain": 3770.0,
+  "max_pain": 3775.0,
   "zones": [
     {
       "id": "BUY_1SD",
@@ -58,13 +58,13 @@
     {
       "id": "PUT_WALL",
       "side": "BUY",
-      "entry": 3725.0,
-      "tp1": 3735.0,
-      "tp2": 3750.0,
-      "sl_normal": 3717.0,
-      "sl_rec1": 3712.5,
-      "rec1_tp": 3700.0,
-      "status": "FRESH"
+      "entry": 3765.0,
+      "tp1": 3775.0,
+      "tp2": 3790.0,
+      "sl_normal": 3757.0,
+      "sl_rec1": 3752.5,
+      "rec1_tp": 3740.0,
+      "status": "PASSED"
     }
   ]
 }
