@@ -1,12 +1,12 @@
 {
   "trading_day": "2026-12-10",
-  "updated_th": "2026-12-11 02:34",
+  "updated_th": "2026-12-11 03:05",
   "contract": "OG2Z6",
-  "round_str": "รอบ 72/72 เวลา 02:30 (เข้า 02:32)",
-  "dte": 0.96,
+  "round_str": "รอบ 74/74 เวลา 03:00 (เข้า 03:02)",
+  "dte": 0.94,
   "dte_lock": true,
   "open_spot": 3777.8,
-  "spot_now": 3709.76,
+  "spot_now": 3697.03,
   "put_wall": 3677.5,
   "call_wall": 3877.5,
   "max_pain": 3727.5,
@@ -20,7 +20,7 @@
       "sl_normal": 3697.23,
       "sl_rec1": 3692.73,
       "rec1_tp": 3680.23,
-      "status": "FRESH"
+      "status": "PASSED"
     },
     {
       "id": "BUY_2SD",
