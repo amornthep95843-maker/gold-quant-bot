@@ -1919,9 +1919,61 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                                 if (k < 1500 || k > 9000) continue;
                                 byStrike[k] = [k, callV, putV];
                             }
-                            return Object.values(byStrike).sort((a, b) => a[0] - b[0]);
+                            const textBars = Object.values(byStrike).sort((a, b) => a[0] - b[0]);
+                            if (textBars.length >= 1) return textBars;
+
+                            // Fallback 1C-2: อ่านความสูงแท่ง <rect> สีฟ้า (Call) / สีส้ม (Put) จากพิกัดแกน X (Strike) และแกน Y (Contracts) โดยตรง
+                            const yTicks = [];
+                            for (const it of tNodes) {
+                                const ct = it.txt.replace(/,/g, '');
+                                if (/^-?[0-9]{1,6}$/.test(ct) && it.x <= firstT.x + 18 && it.y < maxY - 12) {
+                                    yTicks.push({ v: Math.abs(parseInt(ct, 10)), raw: parseInt(ct, 10), y: it.y });
+                                }
+                            }
+                            let zeroY = null;
+                            for (const yt of yTicks) {
+                                if (yt.raw === 0) { zeroY = yt.y; break; }
+                            }
+                            let valPerPx = 0;
+                            if (zeroY !== null) {
+                                const ratios = [];
+                                for (const yt of yTicks) {
+                                    const dy = Math.abs(yt.y - zeroY);
+                                    if (yt.v > 0 && dy > 10) ratios.push(yt.v / dy);
+                                }
+                                if (ratios.length) {
+                                    ratios.sort((a, b) => a - b);
+                                    valPerPx = ratios[Math.floor(ratios.length / 2)];
+                                }
+                            }
+                            if (zeroY !== null && valPerPx > 0) {
+                                const rectMap = {};
+                                const rects = Array.from(svgEl.querySelectorAll('rect'));
+                                for (const rc of rects) {
+                                    const rw = parseFloat(rc.getAttribute('width') || '0');
+                                    const rh = parseFloat(rc.getAttribute('height') || '0');
+                                    const rx = parseFloat(rc.getAttribute('x') || '0');
+                                    const ry = parseFloat(rc.getAttribute('y') || '0');
+                                    if (!(rw >= 1 && rw <= 45 && rh >= 1.5)) continue;
+                                    const fill = ((rc.getAttribute('fill') || '') + ' ' + ((rc.style && rc.style.fill) || '')).toLowerCase();
+                                    if (!fill || fill.includes('none') || fill.includes('transparent') || fill.includes('255, 255, 255') || fill.includes('#fff')) continue;
+                                    const cx = rx + rw / 2.0;
+                                    if (cx < firstT.x - 25 || cx > lastT.x + 25) continue;
+                                    const estK = firstT.k + (cx - firstT.x) / pxPerPt;
+                                    const k = Math.round(estK / 5) * 5;
+                                    if (k < 1500 || k > 9000) continue;
+                                    const val = Math.max(1, Math.round(rh * valPerPx));
+                                    const isCall = (ry + rh / 2.0) <= zeroY + 1.5;
+                                    if (!rectMap[k]) rectMap[k] = [k, 0, 0];
+                                    if (isCall) rectMap[k][1] = Math.max(rectMap[k][1], val);
+                                    else rectMap[k][2] = Math.max(rectMap[k][2], val);
+                                }
+                                const rBars = Object.values(rectMap).filter(r => r[1] > 0 || r[2] > 0).sort((a, b) => a[0] - b[0]);
+                                if (rBars.length >= 1) return rBars;
+                            }
+                            return [];
                         };
-                        // กรองเฉพาะ <svg> กราฟจริงที่มีแกน Strike >= 2 และมีแท่งข้อมูล >= 1 แท่ง (รองรับช่วงขึ้นสัญญาใหม่ DTE 0.99 และเลข OI หลักพันติดลูกน้ำ)
+                        // กรองเฉพาะ <svg> กราฟจริงที่มีแกน Strike >= 2 และมีแท่งข้อมูล >= 1 แท่ง (รองรับทั้งข้อความ put/call และแท่ง <rect> โดยตรง)
                         const barCharts = [];
                         for (const sEl of svgs) {
                             const bList = extractSvgBars(sEl);
@@ -2538,73 +2590,110 @@ def _scrape_hizeiris_copy_tab(
         if _click_tab_button_in_frames(page, ["คัดลอก"]):
             page.wait_for_timeout(1000)
 
+            def _read_copy_textareas(frame, prev_raw: str = "") -> str:
+                try:
+                    vals = frame.locator("body").evaluate(
+                        """body => {
+                            const isVis = (el) => {
+                                if (!el) return false;
+                                const r = el.getBoundingClientRect();
+                                return r.width > 0 && r.height > 0;
+                            };
+                            const tas = Array.from(document.querySelectorAll('textarea'));
+                            const vis = tas.filter(isVis).map(t => String(t.value || ''));
+                            const all = tas.map(t => String(t.value || ''));
+                            return { vis, all };
+                        }""",
+                        timeout=2500,
+                    )
+                    cands = [t for t in (vals.get("vis") or []) if ("IV=" in t or "," in t)]
+                    if not cands:
+                        cands = [t for t in (vals.get("all") or []) if ("IV=" in t or "," in t)]
+                    if prev_raw:
+                        for t in cands:
+                            if t.strip() != prev_raw.strip():
+                                return t
+                    return cands[0] if cands else ""
+                except Exception:
+                    return ""
+
             def _select_and_read(option_label: str, prev_raw: str = "") -> str:
+                aliases = [option_label]
+                if "open interest" in option_label.lower():
+                    aliases = ["Open Interest", "open interest", "OI"]
+                elif "intraday" in option_label.lower():
+                    aliases = ["Intraday Volume", "Intraday", "intraday"]
+
                 for frame in page.frames:
+                    # 1) หากมี textarea แยกกันและค่าต่างจาก prev_raw อยู่แล้ว ให้ใช้ทันที
+                    if prev_raw:
+                        t_direct = _read_copy_textareas(frame, prev_raw=prev_raw)
+                        if t_direct and t_direct.strip() != prev_raw.strip():
+                            return t_direct
+
+                    # 2) ใช้ Playwright select_option จริง (ยิง trusted event ที่ React/Vue/JS รับรู้ 100%)
                     try:
-                        val = frame.locator("body").evaluate(
-                            """(body, optLabel) => {
-                                const isVis = (el) => {
-                                    if (!el) return false;
-                                    const r = el.getBoundingClientRect();
-                                    const cs = window.getComputedStyle(el);
-                                    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
-                                };
-                                // เลือกเฉพาะ <select> ที่มองเห็นได้จริงบนแท็บ 'คัดลอก' (กันพลาดไปกด <select> ที่ซ่อนอยู่ในหน้ากราฟหลัก)
-                                const visSels = Array.from(document.querySelectorAll('select')).filter(isVis);
-                                for (const s of visSels) {
-                                    const opts = Array.from(s.options || []);
-                                    const hit = opts.find(o => (o.text || '').includes(optLabel));
-                                    if (hit) {
-                                        s.selectedIndex = opts.indexOf(hit);
-                                        s.value = hit.value;
-                                        s.dispatchEvent(new Event('input', {bubbles: true}));
-                                        s.dispatchEvent(new Event('change', {bubbles: true}));
-                                        return 'SELECTED';
-                                    }
-                                }
-                                // สำรอง: หากแท็บคัดลอกใช้ปุ่ม/แท็บกดสลับ
-                                const visBtns = Array.from(document.querySelectorAll('button, [role="tab"], label')).filter(isVis);
-                                for (const b of visBtns) {
-                                    if ((b.innerText || b.textContent || '').includes(optLabel)) {
-                                        b.click();
-                                        return 'SELECTED';
-                                    }
-                                }
-                                return '';
-                            }""",
-                            option_label,
-                            timeout=2500,
-                        )
-                        if val == "SELECTED":
-                            last_txt = ""
-                            for _poll in range(5):
-                                page.wait_for_timeout(450 if _poll > 0 else 750)
-                                txt = frame.locator("body").evaluate(
-                                    """body => {
-                                        const isVis = (el) => {
-                                            if (!el) return false;
-                                            const r = el.getBoundingClientRect();
-                                            return r.width > 0 && r.height > 0;
-                                        };
-                                        const tas = Array.from(document.querySelectorAll('textarea'));
-                                        for (const ta of tas.filter(isVis)) {
-                                            if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
-                                        }
-                                        for (const ta of tas) {
-                                            if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
-                                        }
-                                        return '';
-                                    }""",
-                                    timeout=2500,
+                        sels = frame.locator("select")
+                        scnt = sels.count()
+                        for si in range(scnt):
+                            sel = sels.nth(si)
+                            try:
+                                if not sel.is_visible(timeout=400):
+                                    continue
+                                opts = sel.evaluate(
+                                    """s => Array.from(s.options || []).map((o, idx) => ({
+                                        idx, val: String(o.value || ''), txt: String(o.text || '').trim()
+                                    }))""",
+                                    timeout=1500,
                                 )
-                                if txt:
-                                    last_txt = str(txt)
-                                    if (not prev_raw) or (last_txt.strip() != prev_raw.strip()):
+                                hit_opt = None
+                                for al in aliases:
+                                    for o in (opts or []):
+                                        if al.lower() in o["txt"].lower() or al.lower() in o["val"].lower():
+                                            hit_opt = o
+                                            break
+                                    if hit_opt:
+                                        break
+                                if hit_opt:
+                                    try:
+                                        sel.select_option(value=hit_opt["val"], timeout=2000)
+                                    except Exception:
+                                        sel.select_option(index=hit_opt["idx"], timeout=2000)
+                                    last_txt = ""
+                                    for _poll in range(6):
+                                        page.wait_for_timeout(450 if _poll > 0 else 750)
+                                        t_now = _read_copy_textareas(frame, prev_raw=prev_raw)
+                                        if t_now:
+                                            last_txt = t_now
+                                            if (not prev_raw) or (t_now.strip() != prev_raw.strip()):
+                                                return t_now
+                                    if last_txt:
                                         return last_txt
-                            if last_txt:
-                                return last_txt
+                            except Exception:
+                                continue
                     except Exception:
-                        continue
+                        pass
+
+                    # 3) สำรอง: คลิกปุ่ม/แท็บ/label จริงด้วย Playwright .click()
+                    try:
+                        for al in aliases:
+                            btns = frame.locator(f"button:has-text('{al}'), [role='tab']:has-text('{al}'), label:has-text('{al}')")
+                            bcnt = min(btns.count(), 6)
+                            for bi in range(bcnt):
+                                b = btns.nth(bi)
+                                try:
+                                    if not b.is_visible(timeout=400):
+                                        continue
+                                    b.click(timeout=1500)
+                                    for _poll in range(5):
+                                        page.wait_for_timeout(450 if _poll > 0 else 700)
+                                        t_now = _read_copy_textareas(frame, prev_raw=prev_raw)
+                                        if t_now and ((not prev_raw) or (t_now.strip() != prev_raw.strip())):
+                                            return t_now
+                                except Exception:
+                                    continue
+                    except Exception:
+                        pass
                 return ""
 
             raw_intra = _select_and_read("Intraday Volume")
