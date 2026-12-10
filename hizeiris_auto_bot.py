@@ -1962,9 +1962,11 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                                     const fopAttr = parseFloat(rc.getAttribute('fill-opacity') || (cs ? cs.fillOpacity : '1') || '1');
                                     if ((!isNaN(opAttr) && opAttr < 0.25) || (!isNaN(fopAttr) && fopAttr < 0.25)) continue;
 
-                                    // 2) แท่ง Call จริงต้องปลายล่างชนเส้น zeroY (ไม่ทะลุลงล่าง), แท่ง Put จริงต้องหัวบนชนเส้น zeroY (ไม่ทะลุขึ้นบน)
-                                    const anchoredCall = (ry < zeroY - 0.5) && (Math.abs((ry + rh) - zeroY) <= 4.5);
-                                    const anchoredPut  = (ry + rh > zeroY + 0.5) && (Math.abs(ry - zeroY) <= 4.5);
+                                    // 2) แท่ง Call จริงต้องปลายล่างใกล้เส้น zeroY (รองรับ text baseline ±12px และตัดกล่อง hover ที่พาดทะลุทั้งบน-ล่างทิ้ง 100%)
+                                    const spansBoth = (ry < zeroY - 14.0) && ((ry + rh) > zeroY + 14.0);
+                                    if (spansBoth) continue;
+                                    const anchoredCall = (ry < zeroY - 1.0) && (Math.abs((ry + rh) - zeroY) <= 12.0);
+                                    const anchoredPut  = ((ry + rh) > zeroY + 1.0) && (Math.abs(ry - zeroY) <= 12.0);
                                     if (!anchoredCall && !anchoredPut) continue;
 
                                     // 3) ตรวจสีจริงจาก computed fill: Call = โทนฟ้า (B > R+20), Put = โทนส้ม/เหลือง (R > B+30)
@@ -2698,6 +2700,7 @@ def _scrape_hizeiris_copy_tab(
                 elif "intraday" in option_label.lower():
                     aliases = ["Intraday Volume", "Intraday", "intraday"]
 
+                fallback_unchanged = ""
                 for frame in page.frames:
                     # 1) หากมี textarea แยกกันและค่าต่างจาก prev_raw อยู่แล้ว ให้ใช้ทันที
                     if prev_raw:
@@ -2705,15 +2708,45 @@ def _scrape_hizeiris_copy_tab(
                         if t_direct and t_direct.strip() != prev_raw.strip():
                             return t_direct
 
-                    # 2) ใช้ Playwright select_option จริง (ยิง trusted event ที่ React/Vue/JS รับรู้ 100%)
+                    # หาพิกัดของ <textarea> ในแท็บคัดลอก เพื่อเรียงลำดับ <select> ที่อยู่ใกล้ <textarea> ที่สุดก่อน (กันพลาดไปกด <select> ของกราฟฝั่งซ้าย!)
+                    ta_box = None
+                    try:
+                        ta_box = frame.locator("body").evaluate(
+                            """body => {
+                                const tas = Array.from(document.querySelectorAll('textarea'));
+                                for (const t of tas) {
+                                    const r = t.getBoundingClientRect();
+                                    if (r.width > 0 && r.height > 0) return { x: r.x, y: r.y };
+                                }
+                                return null;
+                            }""",
+                            timeout=1500,
+                        )
+                    except Exception:
+                        ta_box = None
+
+                    # 2) ลองทุก <select> ที่มองเห็นจริง โดยเรียงจากใกล้ <textarea> มากที่สุดก่อน — ถ้า textarea ยังไม่เปลี่ยนจาก prev_raw ห้ามหยุด ให้วนลอง <select> ถัดไป!
                     try:
                         sels = frame.locator("select")
                         scnt = sels.count()
+                        sel_order = []
                         for si in range(scnt):
                             sel = sels.nth(si)
                             try:
-                                if not sel.is_visible(timeout=400):
+                                if not sel.is_visible(timeout=350):
                                     continue
+                                sbox = sel.bounding_box(timeout=400)
+                                dist = 999999.0
+                                if sbox and ta_box:
+                                    dist = abs(sbox["x"] - ta_box["x"]) + abs(sbox["y"] - ta_box["y"])
+                                sel_order.append((dist, si))
+                            except Exception:
+                                continue
+                        sel_order.sort(key=lambda x: x[0])
+
+                        for _, si in sel_order:
+                            sel = sels.nth(si)
+                            try:
                                 opts = sel.evaluate(
                                     """s => Array.from(s.options || []).map((o, idx) => ({
                                         idx, val: String(o.value || ''), txt: String(o.text || '').trim()
@@ -2733,34 +2766,43 @@ def _scrape_hizeiris_copy_tab(
                                         sel.select_option(value=hit_opt["val"], timeout=2000)
                                     except Exception:
                                         sel.select_option(index=hit_opt["idx"], timeout=2000)
-                                    last_txt = ""
-                                    for _poll in range(6):
-                                        page.wait_for_timeout(450 if _poll > 0 else 750)
+                                    for _poll in range(5):
+                                        page.wait_for_timeout(400 if _poll > 0 else 700)
                                         t_now = _read_copy_textareas(frame, prev_raw=prev_raw)
                                         if t_now:
-                                            last_txt = t_now
                                             if (not prev_raw) or (t_now.strip() != prev_raw.strip()):
                                                 return t_now
-                                    if last_txt:
-                                        return last_txt
+                                            fallback_unchanged = t_now
                             except Exception:
                                 continue
                     except Exception:
                         pass
 
-                    # 3) สำรอง: คลิกปุ่ม/แท็บ/label จริงด้วย Playwright .click()
+                    # 3) สำรอง: คลิกปุ่ม/แท็บ/label/radio ที่อยู่ใกล้ <textarea> (กรณีแท็บคัดลอกใช้ปุ่มกดสลับ Intraday / OI)
                     try:
                         for al in aliases:
                             btns = frame.locator(f"button:has-text('{al}'), [role='tab']:has-text('{al}'), label:has-text('{al}')")
-                            bcnt = min(btns.count(), 6)
+                            bcnt = min(btns.count(), 8)
+                            btn_order = []
                             for bi in range(bcnt):
                                 b = btns.nth(bi)
                                 try:
-                                    if not b.is_visible(timeout=400):
+                                    if not b.is_visible(timeout=350):
                                         continue
+                                    bbox = b.bounding_box(timeout=400)
+                                    dist = 999999.0
+                                    if bbox and ta_box:
+                                        dist = abs(bbox["x"] - ta_box["x"]) + abs(bbox["y"] - ta_box["y"])
+                                    btn_order.append((dist, bi))
+                                except Exception:
+                                    continue
+                            btn_order.sort(key=lambda x: x[0])
+                            for _, bi in btn_order:
+                                b = btns.nth(bi)
+                                try:
                                     b.click(timeout=1500)
                                     for _poll in range(5):
-                                        page.wait_for_timeout(450 if _poll > 0 else 700)
+                                        page.wait_for_timeout(400 if _poll > 0 else 700)
                                         t_now = _read_copy_textareas(frame, prev_raw=prev_raw)
                                         if t_now and ((not prev_raw) or (t_now.strip() != prev_raw.strip())):
                                             return t_now
@@ -2768,7 +2810,7 @@ def _scrape_hizeiris_copy_tab(
                                     continue
                     except Exception:
                         pass
-                return ""
+                return fallback_unchanged
 
             raw_intra = _select_and_read("Intraday Volume")
             dlt_i, bars_i = _parse_hizeiris_tv_copy_box(raw_intra, center_fut)
@@ -2789,7 +2831,7 @@ def _scrape_hizeiris_copy_tab(
             intra_leak = bool(bars_i and intra_max_ref > 0 and max(max(c, p) for _, c, p in bars_i) > intra_max_ref * 1.15 + 10)
             oi_leak = bool(bars_o and oi_max_ref > 0 and max(max(c, p) for _, c, p in bars_o) > oi_max_ref * 1.15 + 10)
 
-            if (dup_bug or intra_leak or not bars_i) and svg_intra:
+            if (intra_leak or not bars_i) and svg_intra:
                 print(f"🛡️ [Copy-Tab Self-Heal] แทนที่ Intraday Bars ด้วยหัวเสา SVG จริงของสัญญารอบปัจจุบัน ({len(svg_intra)} strikes | dup={dup_bug}, leak={intra_leak})")
                 bars_i = svg_intra
                 out["source"] = "svg_heal"
