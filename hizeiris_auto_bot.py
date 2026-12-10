@@ -1897,8 +1897,9 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                             for (const it of tNodes) { if (it.y > maxY) maxY = it.y; }
                             const xTicks = [];
                             for (const it of tNodes) {
-                                if (/^[2-5][0-9]{3}$/.test(it.txt) && it.y >= maxY - 55) {
-                                    xTicks.push({ k: parseInt(it.txt, 10), x: it.x });
+                                const cleanTick = it.txt.replace(/,/g, '');
+                                if (/^[1-9][0-9]{3}$/.test(cleanTick) && it.y >= maxY - 55) {
+                                    xTicks.push({ k: parseInt(cleanTick, 10), x: it.x });
                                 }
                             }
                             xTicks.sort((a, b) => a.x - b.x);
@@ -1908,11 +1909,11 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                             const pxPerPt = (lastT.x - firstT.x) / (lastT.k - firstT.k);
                             const byStrike = {};
                             for (const it of tNodes) {
-                                const mp = it.txt.match(/^([0-9]{1,4})\/([0-9]{1,4})$/);
+                                const mp = it.txt.match(/^([0-9,]{1,7})\s*\/\s*([0-9,]{1,7})$/);
                                 if (!mp) continue;
-                                const putV = parseInt(mp[1], 10);
-                                const callV = parseInt(mp[2], 10);
-                                if (putV === 0 && callV === 0) continue;
+                                const putV = parseInt(mp[1].replace(/,/g, ''), 10);
+                                const callV = parseInt(mp[2].replace(/,/g, ''), 10);
+                                if (isNaN(putV) || isNaN(callV) || (putV === 0 && callV === 0)) continue;
                                 const estK = firstT.k + (it.x - firstT.x) / pxPerPt;
                                 const k = Math.round(estK / 5) * 5;
                                 if (k < 1500 || k > 9000) continue;
@@ -1920,11 +1921,11 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                             }
                             return Object.values(byStrike).sort((a, b) => a[0] - b[0]);
                         };
-                        // กรองเฉพาะ <svg> กราฟจริงที่มีแท่ง Strike >= 3 แท่ง (ข้ามไอคอน SVG เล็กๆ เช่น ปุ่มเล่น/กล้อง/ลูกศร)
+                        // กรองเฉพาะ <svg> กราฟจริงที่มีแกน Strike >= 2 และมีแท่งข้อมูล >= 1 แท่ง (รองรับช่วงขึ้นสัญญาใหม่ DTE 0.99 และเลข OI หลักพันติดลูกน้ำ)
                         const barCharts = [];
                         for (const sEl of svgs) {
                             const bList = extractSvgBars(sEl);
-                            if (bList.length >= 3) barCharts.push(bList);
+                            if (bList.length >= 1) barCharts.push(bList);
                         }
                         if (barCharts.length >= 1) out.svg_intra_bars = barCharts[0];
                         if (barCharts.length >= 2) out.svg_oi_bars = barCharts[1];
@@ -2537,7 +2538,7 @@ def _scrape_hizeiris_copy_tab(
         if _click_tab_button_in_frames(page, ["คัดลอก"]):
             page.wait_for_timeout(1000)
 
-            def _select_and_read(option_label: str) -> str:
+            def _select_and_read(option_label: str, prev_raw: str = "") -> str:
                 for frame in page.frames:
                     try:
                         val = frame.locator("body").evaluate(
@@ -2575,34 +2576,40 @@ def _scrape_hizeiris_copy_tab(
                             timeout=2500,
                         )
                         if val == "SELECTED":
-                            page.wait_for_timeout(900)
-                            txt = frame.locator("body").evaluate(
-                                """body => {
-                                    const isVis = (el) => {
-                                        if (!el) return false;
-                                        const r = el.getBoundingClientRect();
-                                        return r.width > 0 && r.height > 0;
-                                    };
-                                    const tas = Array.from(document.querySelectorAll('textarea'));
-                                    for (const ta of tas.filter(isVis)) {
-                                        if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
-                                    }
-                                    for (const ta of tas) {
-                                        if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
-                                    }
-                                    return '';
-                                }""",
-                                timeout=2500,
-                            )
-                            if txt:
-                                return str(txt)
+                            last_txt = ""
+                            for _poll in range(5):
+                                page.wait_for_timeout(450 if _poll > 0 else 750)
+                                txt = frame.locator("body").evaluate(
+                                    """body => {
+                                        const isVis = (el) => {
+                                            if (!el) return false;
+                                            const r = el.getBoundingClientRect();
+                                            return r.width > 0 && r.height > 0;
+                                        };
+                                        const tas = Array.from(document.querySelectorAll('textarea'));
+                                        for (const ta of tas.filter(isVis)) {
+                                            if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
+                                        }
+                                        for (const ta of tas) {
+                                            if ((ta.value || '').includes('IV=') || (ta.value || '').includes(',')) return ta.value;
+                                        }
+                                        return '';
+                                    }""",
+                                    timeout=2500,
+                                )
+                                if txt:
+                                    last_txt = str(txt)
+                                    if (not prev_raw) or (last_txt.strip() != prev_raw.strip()):
+                                        return last_txt
+                            if last_txt:
+                                return last_txt
                     except Exception:
                         continue
                 return ""
 
             raw_intra = _select_and_read("Intraday Volume")
             dlt_i, bars_i = _parse_hizeiris_tv_copy_box(raw_intra, center_fut)
-            raw_oi = _select_and_read("Open Interest")
+            raw_oi = _select_and_read("Open Interest", prev_raw=raw_intra)
             dlt_o, bars_o = _parse_hizeiris_tv_copy_box(raw_oi, center_fut)
 
             out["dlt"] = dlt_i or dlt_o
@@ -6246,6 +6253,21 @@ def write_mt5_signal_files(
     if cw_t:
         signal_rows.append(("CALL_WALL", cw_t))
 
+    _intra_bars_str = "|".join(f"{k},{c},{p}" for k, c, p in (((capture or {}).get("tv_copy_data") or {}).get("intra_bars") or []))
+    _oi_bars_str = "|".join(f"{k},{c},{p}" for k, c, p in (((capture or {}).get("tv_copy_data") or {}).get("oi_bars") or []))
+    if not _oi_bars_str and os.path.exists("mt5_signal.txt"):
+        try:
+            _prev_sig_txt = open("mt5_signal.txt", "r", encoding="utf-8").read()
+            _m_prev_dt = re.search(r"^UPDATED_TH=([0-9]{4}-[0-9]{2}-[0-9]{2})", _prev_sig_txt, re.MULTILINE)
+            _m_prev_oi = re.search(r"^OI_BARS=(.+)$", _prev_sig_txt, re.MULTILINE)
+            if _m_prev_oi and _m_prev_oi.group(1).strip():
+                _cand_oi = _m_prev_oi.group(1).strip()
+                if (not _m_prev_dt or _m_prev_dt.group(1) == str(today_str)[:10]) and _cand_oi != _intra_bars_str:
+                    _oi_bars_str = _cand_oi
+                    print(f"🛡️ [OI_BARS Guard] คงค่า OI_BARS เดิมของวันเดียวกันไว้ ({len(_cand_oi.split('|'))} strikes) เพื่อไม่ให้ทับเป็นค่าว่าง")
+        except Exception:
+            pass
+
     lines = [
         f"TRADING_DAY={today_str}",
         f"UPDATED_TH={now_th().strftime('%Y-%m-%d %H:%M')}",
@@ -6268,8 +6290,8 @@ def write_mt5_signal_files(
         f"CME_DLT={str(((capture or {}).get('tv_copy_data') or {}).get('dlt', ''))}",
         f"CME_VOLN={str(((capture or {}).get('tv_copy_data') or {}).get('voln', ''))}",
         f"CME_VOLS={str(((capture or {}).get('tv_copy_data') or {}).get('vols', ''))}",
-        f"OI_BARS={'|'.join(f'{k},{c},{p}' for k,c,p in (((capture or {}).get('tv_copy_data') or {}).get('oi_bars') or []))}",
-        f"INTRA_BARS={'|'.join(f'{k},{c},{p}' for k,c,p in (((capture or {}).get('tv_copy_data') or {}).get('intra_bars') or []))}",
+        f"OI_BARS={_oi_bars_str}",
+        f"INTRA_BARS={_intra_bars_str}",
         f"OPEN_IV={float(exact_calc.get('open_iv', snap.atm_iv or 0.0)):.2f}",
         f"LIVE_IV={float(snap.atm_iv or 0.0):.2f}",
         f"DELTA_IV={float(snap.atm_iv or 0.0) - float(exact_calc.get('open_iv', snap.atm_iv or 0.0)):+.2f}",
