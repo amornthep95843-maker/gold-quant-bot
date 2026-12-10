@@ -1954,19 +1954,42 @@ def _extract_realtime_chart_svg_metrics(page, shot_path: str = "", atm_iv_ref: f
                                     const rh = parseFloat(rc.getAttribute('height') || '0');
                                     const rx = parseFloat(rc.getAttribute('x') || '0');
                                     const ry = parseFloat(rc.getAttribute('y') || '0');
-                                    if (!(rw >= 1 && rw <= 45 && rh >= 1.5)) continue;
-                                    const fill = ((rc.getAttribute('fill') || '') + ' ' + ((rc.style && rc.style.fill) || '')).toLowerCase();
-                                    if (!fill || fill.includes('none') || fill.includes('transparent') || fill.includes('255, 255, 255') || fill.includes('#fff')) continue;
+                                    if (!(rw >= 1 && rw <= 36 && rh >= 1.5)) continue;
+
+                                    // 1) ตัดแท่ง hover / แถบพื้นหลังที่โปร่งใส (opacity < 0.25) ทิ้งทั้งหมด
+                                    const cs = window.getComputedStyle ? window.getComputedStyle(rc) : null;
+                                    const opAttr = parseFloat(rc.getAttribute('opacity') || (cs ? cs.opacity : '1') || '1');
+                                    const fopAttr = parseFloat(rc.getAttribute('fill-opacity') || (cs ? cs.fillOpacity : '1') || '1');
+                                    if ((!isNaN(opAttr) && opAttr < 0.25) || (!isNaN(fopAttr) && fopAttr < 0.25)) continue;
+
+                                    // 2) แท่ง Call จริงต้องปลายล่างชนเส้น zeroY (ไม่ทะลุลงล่าง), แท่ง Put จริงต้องหัวบนชนเส้น zeroY (ไม่ทะลุขึ้นบน)
+                                    const anchoredCall = (ry < zeroY - 0.5) && (Math.abs((ry + rh) - zeroY) <= 4.5);
+                                    const anchoredPut  = (ry + rh > zeroY + 0.5) && (Math.abs(ry - zeroY) <= 4.5);
+                                    if (!anchoredCall && !anchoredPut) continue;
+
+                                    // 3) ตรวจสีจริงจาก computed fill: Call = โทนฟ้า (B > R+20), Put = โทนส้ม/เหลือง (R > B+30)
+                                    const cFill = ((cs && cs.fill) || rc.getAttribute('fill') || '').toLowerCase();
+                                    if (!cFill || cFill.includes('none') || cFill.includes('transparent')) continue;
+                                    const mRgb = cFill.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)/);
+                                    if (mRgb) {
+                                        const rr = parseInt(mRgb[1], 10), gg = parseInt(mRgb[2], 10), bb = parseInt(mRgb[3], 10);
+                                        const aa = mRgb[4] !== undefined ? parseFloat(mRgb[4]) : 1.0;
+                                        if (aa < 0.25) continue;
+                                        const isBlue = (bb > rr + 20 && bb >= 100);
+                                        const isOrange = (rr > bb + 30 && rr >= 140);
+                                        if (anchoredCall && !isBlue) continue;
+                                        if (anchoredPut && !isOrange) continue;
+                                    }
+
                                     const cx = rx + rw / 2.0;
                                     if (cx < firstT.x - 25 || cx > lastT.x + 25) continue;
                                     const estK = firstT.k + (cx - firstT.x) / pxPerPt;
                                     const k = Math.round(estK / 5) * 5;
                                     if (k < 1500 || k > 9000) continue;
                                     const val = Math.max(1, Math.round(rh * valPerPx));
-                                    const isCall = (ry + rh / 2.0) <= zeroY + 1.5;
                                     if (!rectMap[k]) rectMap[k] = [k, 0, 0];
-                                    if (isCall) rectMap[k][1] = Math.max(rectMap[k][1], val);
-                                    else rectMap[k][2] = Math.max(rectMap[k][2], val);
+                                    if (anchoredCall) rectMap[k][1] = Math.max(rectMap[k][1], val);
+                                    else if (anchoredPut) rectMap[k][2] = Math.max(rectMap[k][2], val);
                                 }
                                 const rBars = Object.values(rectMap).filter(r => r[1] > 0 || r[2] > 0).sort((a, b) => a[0] - b[0]);
                                 if (rBars.length >= 1) return rBars;
@@ -2545,6 +2568,57 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
 
 
 
+def _sanitize_option_bars(
+    bars: List[Tuple[int, int, int]],
+    cap_total: int = 0,
+    label: str = "OI",
+) -> Tuple[List[Tuple[int, int, int]], str]:
+    """
+    ระบบป้องกันแท่ง Option เพี้ยนแบบรวมศูนย์ (Anti-Glitch Bar Sanity Guard):
+    - กรอง Strike นอกกรอบราคาทองคำ (1500..9000) และค่าติดลบ
+    - ตรวจจับบั๊กกล่อง hover/แถบพื้นหลังที่ทำให้ค่า Call หรือ Put ซ้ำเลขเดิม >= 60% ของจำนวนแท่ง (เช่น C7084 / C796 ทุกชั้น)
+    - ตรวจจับค่าทะลุยอดรวมจริงของหน้าเว็บ (> cap_total * 1.15 + 15)
+    คืนค่า (cleaned_bars, status_tag) โดย status_tag == "OK" เมื่อผ่านทั้งหมด
+    """
+    if not bars:
+        return [], "EMPTY"
+    cleaned: List[Tuple[int, int, int]] = []
+    for row in bars:
+        try:
+            k, c, p = int(row[0]), int(row[1]), int(row[2])
+        except Exception:
+            continue
+        if not (1500 <= k <= 9000):
+            continue
+        if c < 0 or p < 0 or (c == 0 and p == 0):
+            continue
+        cleaned.append((k, c, p))
+    if not cleaned:
+        return [], "EMPTY_AFTER_FILTER"
+
+    # ตรวจ flat-bar repetition (เช่น C7084 ซ้ำทุก Strike)
+    if len(cleaned) >= 4:
+        for side_idx, side_name in ((1, "CALL"), (2, "PUT")):
+            nz = [r[side_idx] for r in cleaned if r[side_idx] >= 20]
+            if len(nz) >= 4:
+                freq: Dict[int, int] = {}
+                for v in nz:
+                    freq[v] = freq.get(v, 0) + 1
+                top_val, top_cnt = max(freq.items(), key=lambda kv: kv[1])
+                if (top_cnt / float(len(cleaned))) >= 0.60:
+                    print(f"🛡️ [Bar Sanity Guard:{label}] ตัดชุดข้อมูลเพี้ยน! ฝั่ง {side_name} ซ้ำเลข {top_val} ถึง {top_cnt}/{len(cleaned)} แท่ง")
+                    return [], f"FLAT_REPEAT_{side_name}_{top_val}"
+
+    # ตรวจค่าเดี่ยวทะลุยอดรวมจริงของหน้าเว็บ
+    if cap_total > 0:
+        mx = max(max(c, p) for _, c, p in cleaned)
+        if mx > cap_total * 1.15 + 15:
+            print(f"🛡️ [Bar Sanity Guard:{label}] ตัดชุดข้อมูลเพี้ยน! แท่งสูงสุด {mx} เกินยอดรวมหน้าเว็บ {cap_total}")
+            return [], f"CAP_OVERFLOW_{mx}_GT_{cap_total}"
+
+    return sorted(cleaned, key=lambda r: r[0]), "OK"
+
+
 def _parse_hizeiris_tv_copy_box(raw_txt: str, center_fut: float = 0.0, max_rows: int = 36) -> Tuple[str, List[Tuple[int, int, int]]]:
     """แปลงข้อความจากแท็บ 'คัดลอก' ของ Hizeiris (DLT=... และ strike,call,put) ให้พร้อมส่งเข้า MT5 EA"""
     dlt_str = ""
@@ -2727,6 +2801,16 @@ def _scrape_hizeiris_copy_tab(
                 bars_o = []
                 out["source"] = "dedup_cleared"
 
+            bars_i, _st_i = _sanitize_option_bars(bars_i, cap_total=intra_max_ref, label="INTRA")
+            bars_o, _st_o = _sanitize_option_bars(bars_o, cap_total=oi_max_ref, label="OI")
+            if _st_i != "OK" and svg_intra:
+                _si_ok, _ = _sanitize_option_bars(svg_intra, cap_total=intra_max_ref, label="INTRA_SVG")
+                if _si_ok:
+                    bars_i = _si_ok
+            if _st_o != "OK" and svg_oi:
+                _so_ok, _ = _sanitize_option_bars(svg_oi, cap_total=oi_max_ref, label="OI_SVG")
+                if _so_ok:
+                    bars_o = _so_ok
             out["intra_bars"] = bars_i
             out["oi_bars"] = bars_o
             print(f"📊 ดึงแท็บ 'คัดลอก' Hizeiris สำเร็จ: Intraday {len(bars_i)} strikes | OI {len(bars_o)} strikes | DLT={'OK' if out['dlt'] else '-'} | src={out['source']}")
@@ -6342,18 +6426,29 @@ def write_mt5_signal_files(
     if cw_t:
         signal_rows.append(("CALL_WALL", cw_t))
 
-    _intra_bars_str = "|".join(f"{k},{c},{p}" for k, c, p in (((capture or {}).get("tv_copy_data") or {}).get("intra_bars") or []))
-    _oi_bars_str = "|".join(f"{k},{c},{p}" for k, c, p in (((capture or {}).get("tv_copy_data") or {}).get("oi_bars") or []))
-    if not _oi_bars_str and os.path.exists("mt5_signal.txt"):
+    _raw_in_list = list(((capture or {}).get("tv_copy_data") or {}).get("intra_bars") or [])
+    _raw_oi_list = list(((capture or {}).get("tv_copy_data") or {}).get("oi_bars") or [])
+    _in_cap_s = max(int(snap.intraday_c or 0), int(snap.intraday_p or 0))
+    _oi_cap_s = max(int(snap.oi_c or 0), int(snap.oi_p or 0))
+    _clean_in_list, _ = _sanitize_option_bars(_raw_in_list, cap_total=_in_cap_s, label="MT5_INTRA")
+    _clean_oi_list, _ = _sanitize_option_bars(_raw_oi_list, cap_total=_oi_cap_s, label="MT5_OI")
+    _intra_bars_str = "|".join(f"{k},{c},{p}" for k, c, p in _clean_in_list)
+    _oi_bars_str = "|".join(f"{k},{c},{p}" for k, c, p in _clean_oi_list)
+    if (not _oi_bars_str or not _intra_bars_str) and os.path.exists("mt5_signal.txt"):
         try:
             _prev_sig_txt = open("mt5_signal.txt", "r", encoding="utf-8").read()
             _m_prev_dt = re.search(r"^UPDATED_TH=([0-9]{4}-[0-9]{2}-[0-9]{2})", _prev_sig_txt, re.MULTILINE)
-            _m_prev_oi = re.search(r"^OI_BARS=(.+)$", _prev_sig_txt, re.MULTILINE)
-            if _m_prev_oi and _m_prev_oi.group(1).strip():
-                _cand_oi = _m_prev_oi.group(1).strip()
-                if (not _m_prev_dt or _m_prev_dt.group(1) == str(today_str)[:10]) and _cand_oi != _intra_bars_str:
-                    _oi_bars_str = _cand_oi
-                    print(f"🛡️ [OI_BARS Guard] คงค่า OI_BARS เดิมของวันเดียวกันไว้ ({len(_cand_oi.split('|'))} strikes) เพื่อไม่ให้ทับเป็นค่าว่าง")
+            _same_day = (not _m_prev_dt) or (_m_prev_dt.group(1) == str(today_str)[:10])
+            if _same_day and not _oi_bars_str:
+                _m_prev_oi = re.search(r"^OI_BARS=(.+)$", _prev_sig_txt, re.MULTILINE)
+                if _m_prev_oi and _m_prev_oi.group(1).strip() and _m_prev_oi.group(1).strip() != _intra_bars_str:
+                    _oi_bars_str = _m_prev_oi.group(1).strip()
+                    print(f"🛡️ [OI_BARS Guard] คงค่า OI_BARS เดิมที่ผ่านเกณฑ์ของวันเดียวกันไว้ ({len(_oi_bars_str.split('|'))} strikes)")
+            if _same_day and not _intra_bars_str:
+                _m_prev_in = re.search(r"^INTRA_BARS=(.+)$", _prev_sig_txt, re.MULTILINE)
+                if _m_prev_in and _m_prev_in.group(1).strip() and _m_prev_in.group(1).strip() != _oi_bars_str:
+                    _intra_bars_str = _m_prev_in.group(1).strip()
+                    print(f"🛡️ [INTRA_BARS Guard] คงค่า INTRA_BARS เดิมที่ผ่านเกณฑ์ของวันเดียวกันไว้ ({len(_intra_bars_str.split('|'))} strikes)")
         except Exception:
             pass
 
@@ -7542,6 +7637,39 @@ def run_quant_research_qa_gate(
     )
     checks.append(("QA-13", ok13, False, qa13_detail))
 
+    # QA-14: Anti-Glitch Bar-Corruption & Demo Research Signal Purity Guard
+    def _parse_sig_bars_qa(raw_s: str) -> List[Tuple[int, int, int]]:
+        res_b: List[Tuple[int, int, int]] = []
+        for it in (raw_s or "").split("|"):
+            ps = it.split(",")
+            if len(ps) == 3:
+                try:
+                    res_b.append((int(float(ps[0])), int(ps[1]), int(ps[2])))
+                except Exception:
+                    pass
+        return res_b
+    _qa14_oi_ok = True
+    _qa14_in_ok = True
+    _qa14_err = []
+    if oi_raw:
+        _, _st_qoi = _sanitize_option_bars(_parse_sig_bars_qa(oi_raw), cap_total=max(int(snap.oi_c or 0), int(snap.oi_p or 0)), label="QA14_OI")
+        if _st_qoi != "OK":
+            _qa14_oi_ok = False
+            _qa14_err.append(f"OI:{_st_qoi}")
+    if in_raw:
+        _, _st_qin = _sanitize_option_bars(_parse_sig_bars_qa(in_raw), cap_total=max(int(snap.intraday_c or 0), int(snap.intraday_p or 0)), label="QA14_IN")
+        if _st_qin != "OK":
+            _qa14_in_ok = False
+            _qa14_err.append(f"IN:{_st_qin}")
+    _iv_ok14 = (5.0 <= float(snap.atm_iv or 0.0) <= 120.0)
+    _diff_ok14 = (-150.0 <= float(snap.diff or 0.0) <= 150.0)
+    ok14 = _qa14_oi_ok and _qa14_in_ok and _iv_ok14 and _diff_ok14
+    qa14_detail = (
+        f"Anti-Glitch Shield OK (IV={float(snap.atm_iv or 0.0):.1f}%, Diff={float(snap.diff or 0.0):+.1f})"
+        if ok14 else f"GLITCH_BLOCKED({','.join(_qa14_err) or 'IV_OR_DIFF'})"
+    )
+    checks.append(("QA-14", ok14, False, qa14_detail))
+
     passed_cnt = sum(1 for _, p, _, _ in checks if p)
     total_cnt = len(checks)
     crit_fails = [f"{c}({d})" for c, p, crit, d in checks if (not p and crit)]
@@ -7837,8 +7965,10 @@ def collect_5m_call_put_probe() -> None:
                         sig_body = _rep_key(sig_body, "DELTA_IV", f"{round(iv_v - open_iv_ref, 2):.2f}")
                 sig_body = _rep_key(sig_body, "INTRA_CALL", str(ic))
                 sig_body = _rep_key(sig_body, "INTRA_PUT", str(ip))
-                _s5_in = list((svg_p5 or {}).get("svg_intra_bars") or [])
-                _s5_oi = list((svg_p5 or {}).get("svg_oi_bars") or [])
+                _s5_in_raw = list((svg_p5 or {}).get("svg_intra_bars") or [])
+                _s5_oi_raw = list((svg_p5 or {}).get("svg_oi_bars") or [])
+                _s5_in, _ = _sanitize_option_bars(_s5_in_raw, cap_total=max(int(ic or 0), int(ip or 0)), label="5M_INTRA")
+                _s5_oi, _ = _sanitize_option_bars(_s5_oi_raw, cap_total=0, label="5M_OI")
                 if _s5_in and _s5_in != _s5_oi:
                     sig_body = _rep_key(sig_body, "INTRA_BARS", "|".join(f"{k},{c},{p}" for k, c, p in _s5_in))
                 if _s5_oi and _s5_oi != _s5_in:

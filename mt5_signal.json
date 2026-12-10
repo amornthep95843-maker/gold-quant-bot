@@ -1,15 +1,15 @@
 {
   "trading_day": "2026-12-10",
-  "updated_th": "2026-12-10 18:07",
+  "updated_th": "2026-12-10 18:21",
   "contract": "G2RZ6",
-  "round_str": "รอบ 128/128",
-  "dte": 0.31,
+  "round_str": "รอบ 129/129",
+  "dte": 0.3,
   "dte_lock": false,
   "open_spot": 3835.2,
-  "spot_now": 3776.2,
+  "spot_now": 3784.41,
   "put_wall": 3777.5,
   "call_wall": 3877.5,
-  "max_pain": 3772.5,
+  "max_pain": 3777.5,
   "zones": [
     {
       "id": "BUY_1SD",
