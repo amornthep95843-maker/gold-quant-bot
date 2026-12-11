@@ -1,8 +1,8 @@
 {
   "trading_day": "2026-12-11",
   "contract_name": "OG2Z6",
-  "timestamp": "2026-12-11 21:49",
-  "round_str": "รอบ 163/163 เวลา 21:45 (เข้า 21:47)",
+  "timestamp": "2026-12-11 22:04",
+  "round_str": "รอบ 166/166 เวลา 22:00 (เข้า 22:02)",
   "daily_open_fut": 3704.9,
   "daily_open_spot": 3682.4,
   "open_locked": true,
@@ -17,13 +17,13 @@
   "sell_2sd": 3815.99,
   "buy_3sd": 3482.01,
   "sell_3sd": 3882.79,
-  "futures_price": 3728.49,
-  "spot_price": 3705.99,
+  "futures_price": 3717.32,
+  "spot_price": 3694.82,
   "diff": 22.5,
-  "atm_iv": 35.34,
-  "vol_settle_atm": 43.92,
-  "intraday_c": 1981,
-  "intraday_p": 1636,
+  "atm_iv": 38.09,
+  "vol_settle_atm": 44.1,
+  "intraday_c": 1992,
+  "intraday_p": 1680,
   "put_wall": 3700.0,
   "call_wall": 3800.0,
   "max_pain": 3750.0,
@@ -74,7 +74,7 @@
   },
   "cot_chart_sent_date": "",
   "strike_inflow_cum": {},
-  "net_gross_gex_pct": -28.3,
+  "net_gross_gex_pct": -50.1,
   "flow_5m_log": [
     {
       "ts": 1796993392.1,
@@ -179,6 +179,14 @@
       "p": 1636,
       "fut": 3728.49,
       "iv": 35.34
+    },
+    {
+      "ts": 1797001509.4,
+      "hm": "22:05",
+      "c": 1992,
+      "p": 1680,
+      "fut": 3717.32,
+      "iv": 38.09
     }
   ],
   "magnet_tracker": {
@@ -375,6 +383,26 @@
       "intra_pc": 0.83,
       "oi_c": 2163,
       "oi_p": 3281,
+      "put_wall": 3700.0,
+      "call_wall": 3800.0
+    },
+    {
+      "time": "22:05",
+      "round_str": "รอบ 166/166 เวลา 22:00 (เข้า 22:02)",
+      "dte": 0.14,
+      "live_1sd": 27.9,
+      "skew_bias": "CALL_SKEW",
+      "fut": 3717.32,
+      "spot": 3694.82,
+      "delta_from_open": "+12.42",
+      "z_sd": "+0.19SD",
+      "atm_iv": 38.09,
+      "vol_chg": -6.01,
+      "intra_c": 1992,
+      "intra_p": 1680,
+      "intra_pc": 0.84,
+      "oi_c": 2166,
+      "oi_p": 3327,
       "put_wall": 3700.0,
       "call_wall": 3800.0
     }
