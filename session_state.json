@@ -1,7 +1,11 @@
 {
   "trading_day": "2026-12-11",
   "contract_name": "G2MZ6",
+<<<<<<< Updated upstream
   "timestamp": "2026-12-12 04:04",
+=======
+  "timestamp": "2026-12-12 04:06",
+>>>>>>> Stashed changes
   "round_str": "รอบ 77/77 เวลา 04:00 (เข้า 04:02)",
   "daily_open_fut": 3704.9,
   "daily_open_spot": 3682.4,
@@ -17,8 +21,13 @@
   "sell_2sd": 3776.82,
   "buy_3sd": 3540.77,
   "sell_3sd": 3824.03,
+<<<<<<< Updated upstream
   "futures_price": 3743.86,
   "spot_price": 3721.36,
+=======
+  "futures_price": 3745.1,
+  "spot_price": 3722.6,
+>>>>>>> Stashed changes
   "diff": 22.5,
   "atm_iv": 20.39,
   "vol_settle_atm": 28.14,
@@ -48,24 +57,24 @@
     "monthly_max_pain": "3820 (+0.5 SD)",
     "monthly_walls": "3500/4000",
     "all_max_pain": "3800 (+0.4 SD)",
-    "has_cot": false,
-    "cot_date": "1/12/26",
-    "cot_oi": "349,733 (-23,830)",
-    "mm_net": "+92,294",
-    "mm_chg": "-9,117",
-    "mm_index": 2,
-    "prod_net": "-545",
-    "prod_chg": "+6,576",
+    "has_cot": true,
+    "cot_date": "8/12/26",
+    "cot_oi": "352,525 (+2,792)",
+    "mm_net": "+98,851",
+    "mm_chg": "+6,557",
+    "mm_index": 7,
+    "prod_net": "+521",
+    "prod_chg": "+1,066",
     "prod_index": 100,
-    "swap_net": "-171,045",
-    "swap_chg": "+2,634",
-    "swap_index": 79,
+    "swap_net": "-181,784",
+    "swap_chg": "-10,739",
+    "swap_index": 70,
     "cot_bias": "🟢 ฐานรับสถาบัน (กองทุนถูกเขย่าต่ำ + ผู้ผลิต/ดีลเลอร์ปิดชอร์ตหนัก)",
     "cot_bias_code": "BULLISH_FLOOR",
     "summary_oi_line": "เปลี่ยน OI วันนี้ `C +425 / P +203` | โซน `3770–3805` | ถัดไป `G3TZ6` MP `3725 (+0.1 SD)` | ภาพเดือน `OGF7` MP `3820 (+0.5 SD)` (กำแพง `3500/4000`)",
-    "summary_cot_line": "COT (1/12/26): กองทุน `+92,294` (`-9,117`, `Idx 2`) | ผู้ผลิต `Idx 100` (`+6,576`) | สวอปดีลเลอร์ `Idx 79` (`+2,634`) -> 🟢 ฐานรับสถาบัน (กองทุนถูกเขย่าต่ำ + ผู้ผลิต/ดีลเลอร์ปิดชอร์ตหนัก)"
+    "summary_cot_line": "COT (8/12/26): กองทุน `+98,851` (`+6,557`, `Idx 7`) | ผู้ผลิต `Idx 100` (`+1,066`) | สวอปดีลเลอร์ `Idx 70` (`-10,739`) -> 🟢 ฐานรับสถาบัน (กองทุนถูกเขย่าต่ำ + ผู้ผลิต/ดีลเลอร์ปิดชอร์ตหนัก)"
   },
-  "cot_chart_sent_date": "1/12/26",
+  "cot_chart_sent_date": "8/12/26",
   "strike_inflow_cum": {},
   "net_gross_gex_pct": -56.8,
   "flow_5m_log": [
@@ -302,6 +311,7 @@
       "iv": 20.8
     },
     {
+<<<<<<< Updated upstream
       "ts": 1797021607.4,
       "hm": "03:40",
       "c": 1407,
@@ -347,6 +357,13 @@
       "c": 1622,
       "p": 1384,
       "fut": 3743.86,
+=======
+      "ts": 1797023195.9,
+      "hm": "04:06",
+      "c": 1622,
+      "p": 1384,
+      "fut": 3745.1,
+>>>>>>> Stashed changes
       "iv": 20.39
     }
   ],
@@ -608,15 +625,26 @@
       "call_wall": 3850.0
     },
     {
+<<<<<<< Updated upstream
       "time": "04:04",
+=======
+      "time": "04:06",
+>>>>>>> Stashed changes
       "round_str": "รอบ 77/77 เวลา 04:00 (เข้า 04:02)",
       "dte": 2.89,
       "live_1sd": 67.9,
       "skew_bias": "CALL_SKEW",
+<<<<<<< Updated upstream
       "fut": 3743.86,
       "spot": 3721.36,
       "delta_from_open": "+38.96",
       "z_sd": "+0.83SD",
+=======
+      "fut": 3745.1,
+      "spot": 3722.6,
+      "delta_from_open": "+40.20",
+      "z_sd": "+0.85SD",
+>>>>>>> Stashed changes
       "atm_iv": 20.39,
       "vol_chg": -7.75,
       "intra_c": 1622,
