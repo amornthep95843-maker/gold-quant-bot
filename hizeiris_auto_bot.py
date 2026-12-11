@@ -218,6 +218,8 @@ class HizeirisSnapshot:
     iv_call_wing_live: float = 0.0
     iv_call_wing_settle: float = 0.0
     delta_strikes_map: Optional[Dict[str, float]] = None
+    web_open_date: str = ""
+    open_locked: bool = False
 
 
 def _is_valid_gold_price(val: float, ref_fut: float = 0.0) -> bool:
@@ -1131,7 +1133,17 @@ def compute_exact_coordinates(
     fixed_dte = snap.fixed_dte
     open_iv = snap.open_iv
 
+    _use_web_table = False
     if snap.sd_diff_table and snap.sd_diff_table.get("range_1sd", 0) > 0:
+        _t_chk = snap.sd_diff_table
+        _tbl_mid_spot = round((float(_t_chk["buy_1sd"]) + float(_t_chk["sell_1sd"])) / 2.0, 2)
+        _tbl_implied_fut = round(_tbl_mid_spot + diff, 2)
+        # ยอมรับตาราง SD·diff จากเว็บเฉพาะเมื่อจุดกึ่งกลางตารางตรงกับราคาเปิดที่ล็อกไว้ (คลาดเคลื่อน <= 0.60 จุด)
+        # ป้องกันกรณีเว็บค้างราคาเปิดวันเก่า / diff ไม่ซิงค์ / หรือ override /open แล้วตารางมาเขียนทับราคาเปิดผิด!
+        if abs(_tbl_implied_fut - open_fut) <= 0.60:
+            _use_web_table = True
+
+    if _use_web_table:
         t = snap.sd_diff_table
         r1 = round(float(t["range_1sd"]), 2)
         r2 = round(float(t["range_2sd"]), 2)
@@ -1142,7 +1154,6 @@ def compute_exact_coordinates(
         sell_2sd = round(float(t["sell_2sd"]), 2)
         buy_3sd = round(float(t["buy_3sd"]), 2)
         sell_3sd = round(float(t["sell_3sd"]), 2)
-        # บังคับล็อกราคาเปิด Spot และ Futures ให้ตรงกับจุดกึ่งกลางของตาราง SD·diff บนหน้าเว็บ 100.00%
         open_spot = round((buy_1sd + sell_1sd) / 2.0, 2)
         open_fut = round(open_spot + diff, 2)
     else:
@@ -2329,12 +2340,12 @@ def _configure_sd_diff_and_ensure_latest_round(page, fixed_dte: float) -> None:
                         }}
                     }});
 
-                    // 2. เปิดปุ่ม SD: เปิด และ diff: ใช้
+                    // 2. เปิดปุ่ม SD: เปิด และ diff: ใช้ (รองรับช่องว่าง/ไอคอนลูกในปุ่ม)
                     Array.from(document.querySelectorAll('button, span, div')).forEach(el => {{
-                        if (el.children.length > 1) return;
-                        const t = (el.innerText || '').trim();
-                        if (t === 'SD: ปิด') el.click();
-                        if (t === 'diff: ปิด' || t === 'diff: ไม่ใช้') el.click();
+                        if (el.children.length > 2) return;
+                        const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+                        if (/^SD:\s*ปิด$/i.test(t)) el.click();
+                        if (/^diff:\s*(ปิด|ไม่ใช้)$/i.test(t)) el.click();
                     }});
 
                     // 3. บังคับติ๊กถูก ☑ auto ทุกช่อง (เปิด, IV%, diff) เพื่อดึงราคาเปิดจริงจากเว็บ
@@ -2470,7 +2481,12 @@ def capture_hizeiris_web(url: str, profile_dir: str, fixed_dte: float = 0.8) -> 
 
             # จากนั้นล็อกเป็นกรอบ Fix ตอนเช้า (IV ตอนเปิด + DTE = 0.8 + ☑ auto) เพื่อแคปภาพที่ 1 และดึงตารางหลัก
             _configure_sd_diff_and_ensure_latest_round(page, fixed_dte)
-            page.wait_for_timeout(2000)
+            page.wait_for_timeout(2200)
+            # ตรวจซ้ำว่า SD เปิดติดจริงและตาราง/ราคาเปิดโหลดเสร็จแล้ว (กันเว็บค้าง SD: ปิด)
+            _chk_sd_txt = _extract_frame_texts_and_inputs(page)
+            if "SD: ปิด" in _chk_sd_txt or not re.search(r"ราคาเปิด\s*[2-5],?[0-9]{3}", _chk_sd_txt):
+                _configure_sd_diff_and_ensure_latest_round(page, fixed_dte)
+                page.wait_for_timeout(2000)
             _expand_iframes_for_full_charts(page)
             page.screenshot(path=shot_sd_diff, full_page=False, timeout=15000)
             screenshots.append(shot_sd_diff)
@@ -3012,39 +3028,113 @@ def parse_snapshot_from_dom_text(
     else:
         final_diff, diff_src = fallback_diff, f"ค่าสำรอง ({fallback_diff})"
 
-    # 4. ดึงราคาเปิด Futures และ Spot จากตาราง SD · diff โดยตรง (เรียงลำดับความแม่นยำสูงสุด)
-    sd_diff_open_fut = _parse_float(r"ราคาเปิด\s*([2-5],?[0-9]{3}(?:\.[0-9]+)?)", diff_scope, 0.0)
+    # 4. ดึงราคาเปิด Futures และ Spot จากแท็บ SD · diff พร้อมตรวจ "วันเทรด YYYY-MM-DD" และระบบล็อกราคาเปิดประจำวัน (Open-Price Anti-Drift Shield)
+    today_str = get_cme_trading_day()
+    web_open_date = ""
+    sd_diff_open_fut = 0.0
+
+    # 4A. อ่านจากบรรทัดทางการของเว็บ Hizeiris: "ราคาเปิด 3704.9 · GCG27.CMX · วันเทรด 2026-12-11"
+    m_open_dated = re.search(
+        r"ราคาเปิด\s*([2-5],?[0-9]{3}(?:\.[0-9]+)?)\s*[·•][^·•\n]*[·•]\s*วันเทรด\s*(\d{4}-\d{2}-\d{2})",
+        diff_scope,
+    )
+    if m_open_dated:
+        sd_diff_open_fut = float(m_open_dated.group(1).replace(",", ""))
+        web_open_date = m_open_dated.group(2).strip()
+    else:
+        sd_diff_open_fut = _parse_float(r"ราคาเปิด\s*([2-5],?[0-9]{3}(?:\.[0-9]+)?)", diff_scope, 0.0)
+        m_d_only = re.search(r"วันเทรด\s*(\d{4}-\d{2}-\d{2})", diff_scope)
+        if m_d_only:
+            web_open_date = m_d_only.group(1).strip()
     if not _is_valid_gold_price(sd_diff_open_fut, fut_px):
         sd_diff_open_fut = _parse_float(r"\bopen\s+([2-5],?[0-9]{3}(?:\.[0-9]+)?)", diff_scope, 0.0)
 
-    # หากมีตาราง 1sd (buy_1sd, sell_1sd) บนหน้าเว็บ ให้คำนวณจุดกึ่งกลางตาราง (Exact Table Midpoint)
-    # ซึ่งจะตรงกับช่อง "ราคา spot" และ "ราคาเปิด" บนหน้าเว็บ Hizeiris 100.00% ทุกทศนิยม!
+    # 4B. อ่านจากช่อง <input> "เปิด [3704.9]" ใน INPUT_VALUES (ทำงานได้แม้ SD: ปิด!)
+    input_open_fut = _parse_signed_opt(
+        r'"text"\s*:\s*"[^"]*เปิด[^"]*"[^}]*?"value"\s*:\s*"([2-5],?[0-9]{3}(?:\.[0-9]+)?)"',
+        diff_scope,
+    )
+    if input_open_fut is None:
+        input_open_fut = _parse_signed_opt(
+            r'"value"\s*:\s*"([2-5],?[0-9]{3}(?:\.[0-9]+)?)"[^}]*?"text"\s*:\s*"[^"]*เปิด',
+            diff_scope,
+        )
+    input_open_fut = float(input_open_fut) if (input_open_fut is not None and _is_valid_gold_price(float(input_open_fut), fut_px)) else 0.0
+
+    # 4C. ตรวจวันเทรดบนเว็บ: หากเว็บยังค้างวันเทรดเก่า (web_open_date != today_str) ห้ามล็อกเป็นราคาเปิดวันนี้!
+    web_date_is_stale = bool(web_open_date and web_open_date != today_str)
+    web_date_verified = bool(web_open_date and web_open_date == today_str)
+
+    # หากมีตาราง 1sd (buy_1sd, sell_1sd) บนหน้าเว็บ ให้คำนวณจุดกึ่งกลางตาราง (ใช้เฉพาะเมื่อวันเทรดไม่ค้างวันเก่า)
     table_midpoint_open_fut = 0.0
-    if sd_diff_table:
+    if sd_diff_table and not web_date_is_stale:
         mid_spot = round((sd_diff_table["buy_1sd"] + sd_diff_table["sell_1sd"]) / 2.0, 2)
         table_midpoint_open_fut = round(mid_spot + final_diff, 2)
 
-    today_str = get_cme_trading_day()
     prev_open = float(prev_state.get("daily_open_fut", 0.0)) if prev_state else 0.0
     prev_open_iv = float(prev_state.get("open_iv", 0.0)) if prev_state else 0.0
-    future_chg = _parse_float(r"Future\s*Chg\s*([+\-]?[0-9]+\.?[0-9]*)", raw_text, 0.0)
+    prev_same_day = bool(prev_state and prev_state.get("trading_day") == today_str and _is_valid_gold_price(prev_open, fut_px))
+    prev_open_locked = bool(
+        prev_same_day
+        and prev_state.get("open_locked") is True
+        and (not prev_state.get("open_verified_date") or prev_state.get("open_verified_date") == today_str)
+    )
+    # อ่าน Fut Chg (เทียบ Settlement เมื่อวาน) เพื่อใช้แสดงผลเท่านั้น — ห้ามนำไปคำนวณเป็นราคาเปิดของวัน!
+    future_chg = _parse_float(r"(?:Future|Fut)\s*Chg\s*([+\-]?[0-9]+\.?[0-9]*)", raw_text, 0.0)
 
+    # 4D. เลือกราคาเปิดจากเว็บที่มีความน่าเชื่อถือสูงสุด (เฉพาะวันเทรดไม่ค้างวันเก่า)
+    web_best_open = 0.0
+    web_best_src = ""
+    if not web_date_is_stale:
+        if _is_valid_gold_price(sd_diff_open_fut, fut_px):
+            web_best_open = round(sd_diff_open_fut, 2)
+            web_best_src = f"ราคาเปิดทางการแท็บ SD·diff ({web_open_date or today_str})"
+        elif _is_valid_gold_price(formula_open_fut, fut_px):
+            web_best_open = round(formula_open_fut, 2)
+            web_best_src = "สมการ 1SD บนแท็บ SD·diff หน้าเว็บ"
+        elif _is_valid_gold_price(input_open_fut, fut_px):
+            web_best_open = round(input_open_fut, 2)
+            web_best_src = "ช่อง input ราคาเปิดบนแท็บ SD·diff หน้าเว็บ"
+        elif _is_valid_gold_price(table_midpoint_open_fut, fut_px):
+            web_best_open = table_midpoint_open_fut
+            web_best_src = "ตาราง SD·diff หน้าเว็บ Hizeiris (Exact Table Lock)"
+
+    # 4E. ลำดับชั้นการล็อกราคาเปิดประจำวัน (Same-Day Open Lock Shield):
+    # - ถ้า Telegram /open สั่ง override -> ใช้ทันทีและล็อก
+    # - ถ้ามีราคาเปิดที่ยืนยันวันเทรด (web_date_verified) -> ล็อกเป็นราคาเปิดจริงของวัน
+    #   (และหากเคยล็อกของวันนี้ไว้แล้ว แต่รอบนี้เว็บเพี้ยน/ขาดวันเทรด/SD: ปิด -> คงค่าที่ล็อกไว้เดิม ห้ามเลื่อนตามราคาสด!)
+    open_locked = False
     if tg_open is not None and _is_valid_gold_price(tg_open, fut_px):
-        daily_open_fut, open_src = round(tg_open, 2), "ตั้งค่าจาก Telegram /open"
-    elif _is_valid_gold_price(table_midpoint_open_fut, fut_px):
-        daily_open_fut, open_src = table_midpoint_open_fut, "ตาราง SD·diff หน้าเว็บ Hizeiris (Exact Table Lock)"
-    elif _is_valid_gold_price(formula_open_fut, fut_px):
-        daily_open_fut, open_src = round(formula_open_fut, 2), "สมการ 1SD บนแท็บ SD·diff หน้าเว็บ"
-    elif _is_valid_gold_price(sd_diff_open_fut, fut_px):
-        daily_open_fut, open_src = round(sd_diff_open_fut, 2), "ช่องราคาเปิดบนแท็บ SD·diff หน้าเว็บ"
-    elif prev_state and prev_state.get("trading_day") == today_str and _is_valid_gold_price(prev_open, fut_px):
-        daily_open_fut, open_src = round(prev_open, 2), f"ล็อกราคาเปิดของวัน ({prev_open:.2f})"
+        daily_open_fut, open_src, open_locked = round(tg_open, 2), "ตั้งค่าจาก Telegram /open (Locked)", True
+    elif web_date_verified and web_best_open > 0:
+        daily_open_fut, open_src, open_locked = web_best_open, f"{web_best_src} [Verified Lock]", True
+    elif prev_open_locked:
+        # ป้องกันราคาเปิดเพี้ยนระหว่างวันเมื่อหน้าเว็บ Hizeiris โหลดช้า/ค้าง SD: ปิด/วันเทรดค้าง
+        daily_open_fut, open_src, open_locked = round(prev_open, 2), f"ล็อกราคาเปิดเช้าของวันเดิม ({prev_open:.2f}) [Anti-Drift Lock]", True
         if prev_open_iv > 5.0 and open_iv == 0.0:
             open_iv = prev_open_iv
-    elif future_chg != 0.0 and _is_valid_gold_price(fut_px - future_chg, fut_px):
-        daily_open_fut, open_src = round(fut_px - future_chg, 2), "คำนวณจาก Futures - Future Chg"
+    elif web_best_open > 0:
+        # ตรงกับตาราง/สมการ/ช่องเปิด และไม่มีป้ายวันเทรดค้างวันเก่า
+        _agree_cnt = sum(
+            1 for v in [sd_diff_open_fut, formula_open_fut, input_open_fut, table_midpoint_open_fut]
+            if _is_valid_gold_price(v, fut_px) and abs(v - web_best_open) <= 1.0
+        )
+        daily_open_fut, open_src = web_best_open, web_best_src
+        open_locked = (_agree_cnt >= 2)
+    elif prev_same_day:
+        daily_open_fut, open_src, open_locked = round(prev_open, 2), f"ล็อกราคาเปิดของวัน ({prev_open:.2f})", False
+        if prev_open_iv > 5.0 and open_iv == 0.0:
+            open_iv = prev_open_iv
     else:
-        daily_open_fut, open_src = round(fut_px, 2), "ล็อกราคาเปิดรอบแรกของวัน"
+        # Fallback สุดท้าย (ห้ามใช้ fut_px - future_chg เพราะ Fut Chg เทียบ Settle เมื่อวานไม่ใช่ราคาเปิดวันนี้!)
+        # ตั้ง open_locked = False เพื่อให้รอบถัดไปที่เว็บโหลดราคาเปิดจริงเข้ามาแทนที่ได้ทันที
+        daily_open_fut, open_src, open_locked = round(fut_px, 2), "ราคาชั่วคราวรอบแรก (รอเว็บอัปเดตวันเทรดจริง)", False
+
+    # หากราคาเปิด IV% ในช่อง <input> มีค่าแต่ open_iv ยังเป็น 0 (กรณี SD: ปิด) ให้ดึงจาก input IV% ด้วย
+    if open_iv <= 0.0:
+        _inp_iv = _parse_signed_opt(r'"text"\s*:\s*"[^"]*IV%[^"]*"[^}]*?"value"\s*:\s*"([0-9]+(?:\.[0-9]+)?)"', diff_scope)
+        if _inp_iv is not None and 5.0 <= _inp_iv <= 150.0:
+            open_iv = round(float(_inp_iv), 2)
 
     daily_open_spot = round(daily_open_fut - final_diff, 2)
 
@@ -3189,6 +3279,8 @@ def parse_snapshot_from_dom_text(
         iv_put_wing_settle=float(svg_m.get("iv_put_wing_settle") or 0.0),
         iv_call_wing_live=float(svg_m.get("iv_call_wing_live") or 0.0),
         iv_call_wing_settle=float(svg_m.get("iv_call_wing_settle") or 0.0),
+        web_open_date=web_open_date,
+        open_locked=open_locked,
     )
 
 
@@ -6863,6 +6955,9 @@ def run_once():
         "round_str": snap.round_str,
         "daily_open_fut": exact_calc["open_fut"],
         "daily_open_spot": exact_calc["open_spot"],
+        "open_locked": bool(getattr(snap, "open_locked", False)),
+        "open_verified_date": (getattr(snap, "web_open_date", "") or today_str) if getattr(snap, "open_locked", False) else "",
+        "open_source": snap.open_source,
         "open_iv": exact_calc["open_iv"],
         "fixed_dte": snap.fixed_dte,
         "range_1sd": tb["range_1sd"],
@@ -7543,11 +7638,16 @@ def run_quant_research_qa_gate(
     ok1 = (1500.0 <= spot <= 9000.0) and (1500.0 <= open_fut <= 9000.0)
     checks.append(("QA-01", ok1, True, f"Spot={spot:.2f} OpenFut={open_fut:.2f}"))
 
-    # QA-02: Open parity & SD monotonicity
+    # QA-02: Open parity, SD centering, monotonicity & trading-day lock guard
     diff_err = abs((open_fut - open_spot) - float(snap.diff or 0.0))
     r1, r2, r3 = float(tb.get("range_1sd", 0)), float(tb.get("range_2sd", 0)), float(tb.get("range_3sd", 0))
-    ok2 = (diff_err <= 0.25) and (0 < r1 < r2 < r3)
-    checks.append(("QA-02", ok2, True, f"diff_err={diff_err:.2f} SD={r1:.1f}/{r2:.1f}/{r3:.1f}"))
+    b1, s1 = float(tb.get("buy_1sd", 0)), float(tb.get("sell_1sd", 0))
+    center_err = abs(((b1 + s1) / 2.0) - open_spot) if (b1 > 0 and s1 > 0) else 0.0
+    _web_od = str(getattr(snap, "web_open_date", "") or "")
+    _today_qa = get_cme_trading_day()
+    _stale_od = bool(_web_od and _web_od != _today_qa and not getattr(snap, "open_locked", False))
+    ok2 = (diff_err <= 0.25) and (center_err <= 0.25) and (0 < r1 < r2 < r3) and (not _stale_od)
+    checks.append(("QA-02", ok2, True, f"diff_err={diff_err:.2f} ctr_err={center_err:.2f} SD={r1:.1f}/{r2:.1f}/{r3:.1f} lock={getattr(snap, 'open_locked', False)}"))
 
     # QA-03: Single-Entry TP/SL math assertions
     ok3 = True
