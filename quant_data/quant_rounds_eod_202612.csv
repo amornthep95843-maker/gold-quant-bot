@@ -328,3 +328,4 @@ Timestamp_TH,CME_Day,Contract,Round,DTE,Open_Spot,Spot_Now,Day_High,Day_Low,Day_
 =======
 2026-12-11 19:42,2026-12-11,OG2Z6,รอบ 137/137 เวลา 19:35 (เข้า 19:37),0.25,3682.4,3724.78,3740.2,3641.61,98.59,66.8,40.95,0.0,HIGH (>30%),15.89,Q1: HIGH IV | +VRP,-212.47,-81.1,TRADER,-25.3,-86.4,-4,FOLLOW_FLOW,FLIP_2X,รอรอบที่มีการเพิ่ม Strike เด่น,อิงกำแพงหลัก Put `3700` / Call `3850`,2,BULLISH_FLOOR,0,"MAG:3600P(d-104,IV44.1,HIGH_VOL,OPEN)"
 >>>>>>> Stashed changes
+2026-12-11 19:50,2026-12-11,OG2Z6,รอบ 139/139 เวลา 19:45 (เข้า 19:47),0.24,3682.4,3722.75,3740.2,3641.61,98.59,66.8,41.47,-2.3,HIGH (>30%),7.46,Q1: HIGH IV | +VRP,-204.96,-80.3,TRADER,-24.7,-88.8,0,FOLLOW_FLOW,FLIP_2X,รอรอบที่มีการเพิ่ม Strike เด่น,อิงกำแพงหลัก Put `3700` / Call `3850`,,NEUTRAL,0,"MAG:3700P(d-45,IV41.5,HIGH_VOL,HIT)"

@@ -1,51 +1,12 @@
 [
   {
-    "date": "2026-12-08",
-    "flip": 3770.2,
-    "morning_flip": 3769.6,
-    "scale": 164.6,
-    "cw": 3825.0,
-    "pw": 3750.0,
-    "ng_pct": 5.5,
-    "iv": 25.74
-  },
-  {
-    "date": "2026-12-09",
-    "flip": 3762.6,
-    "morning_flip": 3770.2,
-    "scale": 194.0,
-    "cw": 3800.0,
-    "pw": 3750.0,
-    "ng_pct": 47.5,
-    "iv": 47.31
-  },
-  {
-    "date": "2026-12-10",
-    "flip": 3793.7,
-    "morning_flip": 3762.6,
-    "scale": 203.2,
-    "cw": 3900.0,
-    "pw": 3700.0,
-    "ng_pct": -96.1,
-    "iv": 38.51
-  },
-  {
     "date": "2026-12-11",
-<<<<<<< Updated upstream
-    "flip": 3768.7,
-=======
     "flip": 3769.9,
->>>>>>> Stashed changes
-    "morning_flip": 3793.7,
+    "morning_flip": 3769.9,
     "scale": 187.0,
     "cw": 3850.0,
     "pw": 3700.0,
-<<<<<<< Updated upstream
-    "ng_pct": -71.0,
-    "iv": 40.54
-=======
-    "ng_pct": -81.1,
-    "iv": 40.95
->>>>>>> Stashed changes
+    "ng_pct": -80.3,
+    "iv": 41.47
   }
 ]
