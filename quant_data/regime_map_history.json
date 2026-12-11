@@ -31,12 +31,21 @@
   },
   {
     "date": "2026-12-11",
+<<<<<<< Updated upstream
     "flip": 3768.7,
+=======
+    "flip": 3769.9,
+>>>>>>> Stashed changes
     "morning_flip": 3793.7,
     "scale": 187.0,
     "cw": 3850.0,
     "pw": 3700.0,
+<<<<<<< Updated upstream
     "ng_pct": -71.0,
     "iv": 40.54
+=======
+    "ng_pct": -81.1,
+    "iv": 40.95
+>>>>>>> Stashed changes
   }
 ]
